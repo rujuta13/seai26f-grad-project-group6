@@ -28,8 +28,10 @@ TWINS = {"python": ("1", "2"), "sklearn": ("3", "4"), "ezr": ("5", "6")}
 
 
 def rows():
+    """results.csv, with fix steps re-scored by the amended scorer (harness/rescore_fix.py)."""
+    from rescore_fix import overlay
     with open(RESULTS, newline="") as f:
-        return [r for r in csv.DictReader(f) if r["repeat"] != "0"]
+        return overlay([r for r in csv.DictReader(f) if r["repeat"] != "0"])
 
 
 def beats(r):

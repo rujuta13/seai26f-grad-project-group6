@@ -16,6 +16,7 @@ Each scorer returns {"ok": bool, "score": float|None, "baseline": float|None,
 "better": "lower"|"higher"|None, "extra": {...}}.
 """
 import csv
+import heapq
 import math
 import os
 import random
@@ -291,28 +292,71 @@ def score_choose(m, env, budget=30, repeats=5):
     return result(True, mean(picks), mean(rand), "lower", best_possible=min(h(r) for r in train))
 
 
-def score_fix(m, env, n=10):
-    h, header = env["heaven"], env["header"]
+def score_fix(m, env, n=10, k=5):
+    """Where does the fixed row land?  If its inputs match a measured row, that row's goals.
+    Otherwise (most fixes on players/marketing, whose inputs are mostly continuous) the mean
+    goals of its k nearest rows of the full file, in range-normalised input space, leaving
+    the original row out; and then `before` uses the same estimate of the unchanged row,
+    so the comparison is like for like and a do-nothing fix gains nothing.
+    (Amended 2026-11-27, see docs/claim.md: the first version took the single row with the
+    fewest mismatched cells, which for a 1-3 cell edit of a 55-input row is always the
+    original row, so the fix scored exactly its baseline. Its number is kept in
+    extra.after_v1.)"""
+    h, header, full = env["heaven"], env["header"], env["full"]
     cols, gs = inputs(header), goals(header)
-    index = {tuple(r[c] for c in cols): r for r in env["full"]}
+    X = [tuple(r[c] for c in cols) for r in full]          # inputs of every row, once
+    index = dict(zip(X, full))
+    isnum = [all(isinstance(r[c], float) for r in full) for c in cols]
+    span = [((max(x[j] for x in X) - min(x[j] for x in X)) or 1) if isnum[j] else 1
+            for j in range(len(cols))]
+    kinds = list(zip(isnum, span))
 
-    def nearest(x):
+    def dist(a, b):                             # range-normalised; symbols 0/1
+        d = 0
+        for u, v, (isn, s) in zip(a, b, kinds):
+            if u == v:
+                continue
+            if isn and isinstance(u, (int, float)) and isinstance(v, (int, float)):
+                g = abs(u - v) / s
+                d += g if g < 1 else 1
+            else:
+                d += 1
+        return d
+
+    def v1(x):                                  # the original scorer, for the record
         key = tuple(x.get(c) for c in cols)
         if key in index:
             return index[key]
-        return min(env["full"], key=lambda r: sum(r[c] != x.get(c) for c in cols))
+        return full[min(range(len(X)), key=lambda i: sum(a != b for a, b in zip(X[i], key)))]
+
+    def knn(x, skip):
+        key = tuple(x.get(c) for c in cols)
+        near = heapq.nsmallest(k, (i for i in range(len(X)) if X[i] != skip),
+                               key=lambda i: dist(X[i], key))
+        return {g: mean(full[i][g] for i in near) for g in gs}
 
     bad = sorted(env["test"], key=h)[-n:]
-    before, after, flips, frozen_ok = [], [], [], True
+    before, after, old, flips, guessed, frozen_ok = [], [], [], [], 0, True
     for i, r in enumerate(bad):
         frozen = (cols[0],) if i % 2 else ()
-        new = m.fix(env["train_csv"], without(r, gs), frozen)
+        raw = m.fix(env["train_csv"], without(r, gs), frozen)
+        old.append(h(v1(raw)))
+        # Read values the way the harness reads a csv cell, so "0" means 0.0 (some code
+        # returns numbers as text; the first scorer then matched those cells to nothing).
+        new = {k: cell(v) if isinstance(v, str) else v for k, v in raw.items()}
         frozen_ok &= all(new.get(c) == r[c] for c in frozen)
         flips.append(sum(new.get(c) != r[c] for c in cols))
-        before.append(h(r))
-        after.append(h(nearest(new)))
+        key, me = tuple(new.get(c) for c in cols), tuple(r[c] for c in cols)
+        if key in index:                        # measured: the truth, no estimate needed
+            before.append(h(r))
+            after.append(h(index[key]))
+        else:                                   # estimated, both sides the same way
+            guessed += 1
+            before.append(h(knn(r, me)))
+            after.append(h(knn(new, me)))
     return result(frozen_ok, mean(after), mean(before), "lower", mean_changes=mean(flips),
-                  frozen_respected=frozen_ok)
+                  frozen_respected=frozen_ok, estimated=guessed, after_v1=mean(old),
+                  before_v1=mean(h(r) for r in bad))
 
 
 def score_spot(m, env, n_bad=10):
