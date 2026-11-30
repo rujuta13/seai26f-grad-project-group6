@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 4036,
+ "duration_api_ms": 4012,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step27.py: pick the best customers to target while labelling at most `budget` rows.\n\nThe client's two questions are served by one call:\n\n- \"Find the best customers to target while test-mailing only 50 people\":\n      choose(blind, label, budget=50)\n- \"If I care most about store visits rather than web orders, who should I target instead?\":\n      choose(blind, label, budget=50, goal=\"NUMSTOREPURCHASES+\")\n\nRow indices returned, and passed to `label`, refer to the rows of `blind_csv` as given.\n\"\"\"\n\nimport step7\n\n\ndef choose(blind_csv, label, budget=30, goal=None) -> int:\n    \"\"\"Return the index of the best row found, calling label() at most `budget` times.\n\n    blind_csv: MOOT-format csv whose goal cells are all '?'.\n    label(i): returns the goal values of row i as a dict {goal column: value}.\n              It may be called at most `budget` times; a further call raises RuntimeError.\n    budget: maximum number of label() calls. Must be at least 1.\n    goal: optional single goal column name (e.g. \"NUMSTOREPURCHASES+\" or\n          \"NUMWEBPURCHASES\") to optimise alone. If None, all goals are optimised together.\n    \"\"\"\n    if budget < 1:\n        raise ValueError(\"budget must be at least 1\")\n\n    calls = 0\n\n    def counted_label(i):\n        nonlocal calls\n        if calls >= budget:\n            raise RuntimeError(f\"label budget of {budget} exhausted\")\n        calls += 1\n        return label(i)\n\n    return int(step7.choose(blind_csv, counted_label, budget=budget, goal=goal))\n```",
+ "stop_reason": "end_turn",
+ "session_id": "3dd7ed5b-066c-4b76-9144-73b12615e51b",
+ "total_cost_usd": 0.00481265,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 34858,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 910,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 34858,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 910,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 34858,
+   "webSearchRequests": 0,
+   "costUSD": 0.00481265,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "35d8fb66-1935-4f19-8ebc-7d16c87f9d87"
+}
