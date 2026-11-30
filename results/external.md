@@ -109,3 +109,11 @@ Share of T1-T6 trials at the same step that T7 beats (ties half). One run, so th
 | choose | ssw | 0.29 | 0.29 | 0.32 | 52% |
 | fix | ssw | 0.34 | 0.46 | 0.75 | 86% |
 | spot | ssw | 40% | 10% | 5% | 77% |
+| remember | players | 0.24 | 0.17 | 0.51 | 46% |
+| guess | players | 0.17 | 0.07 | 0.15 | 0% |
+| certify (ceiling) | players | 2% | 2% | 50% | 55% |
+| flow | players | 0.34 | 0.51 | 0.51 | 75% |
+| blame | players | 0.35 | 0.24 | 0.20 | 71% |
+| choose | players | 0.14 | 0.09 | 0.23 | 14% |
+| fix | players | 0.56 | 0.80 | 0.86 | 93% |
+| spot | players | 20% | 10% | 5% | 70% |

@@ -206,7 +206,7 @@ def fmt(x, pct=False):
     return f"{round(100 * x)}%" if pct else f"{x:.2f}"
 
 
-T7_STANDING = {}  # skill -> T7's share of LLM trials beaten (SS-W so far), for the slides
+T7_STANDING = {}  # skill -> [T7's share of LLM trials beaten, one per domain], for the slides
 
 
 def t7_section(by):
@@ -236,7 +236,7 @@ def t7_section(by):
             continue
         share = sum((mine < o if better == "lower" else mine > o) + 0.5 * (mine == o)
                     for o in others) / len(others)
-        T7_STANDING[sk] = share
+        T7_STANDING.setdefault(sk, []).append(share)
         pct = sk in ("certify", "spot")
         label = f"{sk} (ceiling)" if sk in CEILING else sk
         L.append(f"| {label} | {d} | {fmt(mine, pct)} | {fmt(med(others), pct)} | "

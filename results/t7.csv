@@ -1,11 +1,21 @@
 domain,treatment,repeat,step,skill,new_loc,ran_ok,score,baseline,better,seconds,cost_usd,input_tokens,output_tokens,session_id,model,harness_sha,when,extra
-ssw,7,1,1,remember,85,True,0.3114655417195374,0.5093101549557443,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:28,"{""families"": 44, ""within_family_spread"": 0.8809097925678321}"
-ssw,7,1,2,guess,41,True,0.12114061357570516,0.13990870355979101,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:29,"{""coverage"": 0.705}"
-ssw,7,1,3,certify,25,True,0.025,0.5,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:29,{}
-ssw,7,1,4,flow,31,True,0.39152475201309767,0.5180104349067333,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:30,"{""kept"": 58, ""drift_at"": 110, ""drift_hit"": true, ""false_alarm"": false}"
-ssw,7,1,5,blame,23,True,0.09736627362322382,0.03650847748636027,higher,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:31,"{""named"": [""called_value_propagation"", ""ipsccp"", ""adce""]}"
-ssw,7,1,6,justify,38,True,,,,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:32,"{""columns_mentioned"": 6, ""explain_words"": 71, ""why_words"": 23}"
-ssw,7,1,7,choose,50,True,0.2870894230108779,0.3217264850944587,lower,0.6,,,,,by hand,f7e8e19,2026-11-30 17:35:32,"{""best_possible"": 0.2196740184815397}"
-ssw,7,1,8,fix,28,True,0.34242482861855483,0.7453206197078435,lower,1.0,,,,,by hand,f7e8e19,2026-11-30 17:35:34,"{""mean_changes"": 4.7, ""frozen_respected"": true, ""estimated"": 0, ""after_v1"": 0.34242482861855483, ""before_v1"": 0.7453206197078435}"
-ssw,7,1,9,spot,19,True,0.4,0.05,higher,0.5,,,,,by hand,f7e8e19,2026-11-30 17:35:35,{}
-ssw,7,1,10,race,41,True,,,,2.2,,,,,by hand,f7e8e19,2026-11-30 17:35:37,"{""ours"": 0.14425323768630652, ""mean"": 0.16546650324649192, ""forest"": 0.07228315984723344}"
+ssw,7,1,1,remember,85,True,0.3114655417195374,0.5093101549557443,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:44,"{""families"": 44, ""within_family_spread"": 0.8809097925678321}"
+ssw,7,1,2,guess,41,True,0.12114061357570516,0.13990870355979101,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:44,"{""coverage"": 0.705}"
+ssw,7,1,3,certify,25,True,0.025,0.5,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:45,{}
+ssw,7,1,4,flow,31,True,0.39152475201309767,0.5180104349067333,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:46,"{""kept"": 58, ""drift_at"": 110, ""drift_hit"": true, ""false_alarm"": false}"
+ssw,7,1,5,blame,23,True,0.09736627362322382,0.03650847748636027,higher,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:46,"{""named"": [""called_value_propagation"", ""ipsccp"", ""adce""]}"
+ssw,7,1,6,justify,38,True,,,,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:47,"{""columns_mentioned"": 6, ""explain_words"": 71, ""why_words"": 23}"
+ssw,7,1,7,choose,50,True,0.2870894230108779,0.3217264850944587,lower,0.6,,,,,by hand,19e52e0,2026-11-30 18:07:48,"{""best_possible"": 0.2196740184815397}"
+ssw,7,1,8,fix,28,True,0.34242482861855483,0.7453206197078435,lower,1.0,,,,,by hand,19e52e0,2026-11-30 18:07:49,"{""mean_changes"": 4.7, ""frozen_respected"": true, ""estimated"": 0, ""after_v1"": 0.34242482861855483, ""before_v1"": 0.7453206197078435}"
+ssw,7,1,9,spot,19,True,0.4,0.05,higher,0.5,,,,,by hand,19e52e0,2026-11-30 18:07:50,{}
+ssw,7,1,10,race,41,True,,,,2.7,,,,,by hand,19e52e0,2026-11-30 18:07:54,"{""ours"": 0.14425323768630652, ""mean"": 0.16546650324649192, ""forest"": 0.07228315984723344}"
+players,7,1,11,remember,1,True,0.2385953912304483,0.5087327778177119,lower,0.5,,,,,by hand,19e52e0,2026-11-30 18:07:55,"{""families"": 51, ""within_family_spread"": 0.5084084622699284}"
+players,7,1,12,guess,1,True,0.17082969733972164,0.1522137768465165,lower,0.6,,,,,by hand,19e52e0,2026-11-30 18:07:56,"{""coverage"": 0.475}"
+players,7,1,13,certify,1,True,0.025,0.5,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:57,{}
+players,7,1,14,flow,1,True,0.3434466740792933,0.511310528308199,lower,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:58,"{""kept"": 53, ""drift_at"": 108, ""drift_hit"": true, ""false_alarm"": false}"
+players,7,1,15,blame,1,True,0.3513350001455923,0.1979853070788994,higher,0.4,,,,,by hand,19e52e0,2026-11-30 18:07:59,"{""named"": [""Skill moves"", ""Jumping"", ""Heading Accuracy""]}"
+players,7,1,16,justify,1,True,,,,0.4,,,,,by hand,19e52e0,2026-11-30 18:08:00,"{""columns_mentioned"": 5, ""explain_words"": 73, ""why_words"": 23}"
+players,7,1,17,choose,1,True,0.14473028034748142,0.23371240173362576,lower,1.3,,,,,by hand,19e52e0,2026-11-30 18:08:02,"{""best_possible"": 0.09223131928520187}"
+players,7,1,18,fix,1,True,0.5600664870883949,0.8607407369876292,lower,1.2,,,,,by hand,19e52e0,2026-11-30 18:08:04,"{""mean_changes"": 20.7, ""frozen_respected"": true, ""estimated"": 0, ""after_v1"": 0.5600664870883949, ""before_v1"": 0.8607407369876292}"
+players,7,1,19,spot,1,True,0.2,0.05,higher,0.6,,,,,by hand,19e52e0,2026-11-30 18:08:06,{}
+players,7,1,20,race,1,True,,,,4.3,,,,,by hand,19e52e0,2026-11-30 18:08:11,"{""ours"": 0.17464014833333855, ""mean"": 0.15541570372398725, ""forest"": 0.05151693592552032}"
