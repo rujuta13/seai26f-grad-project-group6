@@ -1,0 +1,16 @@
+{
+ "domain": "marketing",
+ "step": 30,
+ "skill": "race",
+ "ok": true,
+ "score": null,
+ "baseline": null,
+ "better": null,
+ "extra": {
+  "ours": 0.44322390458378835,
+  "top_income": 0.4053403962316753,
+  "random_targeting": 0.3607939635945449,
+  "guesser_ours": -0.22300000000000003,
+  "guesser_forest": -0.19549068452380955
+ }
+}

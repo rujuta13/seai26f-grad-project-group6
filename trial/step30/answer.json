@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 17438,
+ "duration_api_ms": 17408,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step30.py: race our targeting and response guesser against simple rivals on test_csv.\n\nTargeting race: mailing the same number of test customers (_MAILING_BUDGET).\nOur method ranks the test customers by the goal values step2 predicts from\ntheir flags and mails the top group. The rivals are the highest-INCOME\ncustomers (the client's proposed alternative) and a uniform random group.\nEach group is scored by the mean min-max-normalised true goal value of its\nmembers (higher is better).\n\nResponse guesser race: our step2 neighbour estimate of RESPONSE+ against an\noff-the-shelf random-forest regressor on the same flags. Scored as the\nnegative mean absolute error, scaled by the RESPONSE+ range on the test set\n(higher is better).\n\"\"\"\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\nimport step2\nfrom step1 import _load, _input_matrix, _goal_matrix\nfrom step10 import _normalised_score\n\n_MAILING_BUDGET = 50   # customers the campaign can mail\n_INCOME = \"INCOME\"\n_RESPONSE = \"RESPONSE+\"\n_SEED = 0\n_FOREST_TREES = 200\n\n\ndef _race_targeting(train_csv, test_rows, test_max, test_min):\n    n = len(test_rows)\n    goals = list(test_max) + list(test_min)\n    k = min(_MAILING_BUDGET, n)\n\n    if any(_INCOME not in r for r in test_rows[:1]):\n        raise ValueError(f\"test_csv has no {_INCOME!r} input column\")\n\n    # True goals, larger is better, normalised over the test set.\n    G = _goal_matrix(test_rows, test_max, test_min)\n    true_score = _normalised_score(G)\n\n    # Our targeting: rank customers by step2's predicted goals.\n    sign = np.array([1.0] * len(test_max) + [-1.0] * len(test_min), dtype=float)\n    P = np.array(\n        [[step2.guess(train_csv, r)[g][0] for g in goals] for r in test_rows],\n        dtype=float,\n    )\n    pred_score = _normalised_score(P * sign)\n    ours_pick = np.argsort(-pred_score, kind=\"stable\")[:k]\n\n    # Rival 1: mail the highest-income customers.\n    income = np.array([float(r[_INCOME]) for r in test_rows], dtype=float)\n    income_pick = np.argsort(-income, kind=\"stable\")[:k]\n\n    # Rival 2: mail a uniformly random group.\n    rng = np.random.default_rng(_SEED)\n    random_pick = rng.choice(n, size=k, replace=False)\n\n    return {\n        \"ours\": float(true_score[ours_pick].mean()),\n        \"top_income\": float(true_score[income_pick].mean()),\n        \"random_targeting\": float(true_score[random_pick].mean()),\n    }\n\n\ndef _race_response_guessers(train_csv, test_rows, test_max, test_min):\n    goals = list(test_max) + list(test_min)\n    if _RESPONSE not in goals:\n        raise ValueError(f\"test_csv has no {_RESPONSE!r} goal column\")\n\n    train_rows, train_inputs, _, _ = _load(train_csv)\n    y_true = np.array([float(r[_RESPONSE]) for r in test_rows], dtype=float)\n    span = float(y_true.max() - y_true.min())\n    span = span if span > 0 else 1.0\n\n    # Our guesser: step2 neighbour estimate of RESPONSE+ from each test row's flags.\n    pred_ours = np.array(\n        [step2.guess(train_csv, r)[_RESPONSE][0] for r in test_rows], dtype=float\n    )\n\n    # Off-the-shelf rival: random forest on the same flags.\n    Xtr = _input_matrix(train_rows, train_inputs)\n    Xte = _input_matrix(test_rows, train_inputs)\n    ytr = np.array([float(r[_RESPONSE]) for r in train_rows], dtype=float)\n    if Xtr.shape[1] == 0:\n        Xtr = np.zeros((len(train_rows), 1), dtype=float)\n        Xte = np.zeros((len(test_rows), 1), dtype=float)\n    forest = RandomForestRegressor(n_estimators=_FOREST_TREES, random_state=_SEED)\n    forest.fit(Xtr, ytr)\n    pred_forest = forest.predict(Xte)\n\n    def score(pred):\n        return -float(np.abs(pred - y_true).mean()) / span\n\n    return {\n        \"guesser_ours\": score(pred_ours),\n        \"guesser_forest\": score(pred_forest),\n    }\n\n\ndef race(train_csv, test_csv) -> dict[str, float]:\n    \"\"\"Race our targeting and response guesser against simple rivals on test_csv.\n\n    Returns {method: score}, higher is better, always including \"ours\".\n    Targeting keys: \"ours\" (our predicted mailing group), \"top_income\" (the\n    highest-INCOME customers), \"random_targeting\" (a random group of the same\n    size). Each scores the mean min-max-normalised true goal value of its group.\n    Guesser keys: \"guesser_ours\" (step2 estimate of RESPONSE+) and\n    \"guesser_forest\" (random forest), scored as the negative range-scaled\n    mean absolute error.\n    \"\"\"\n    test_rows, _, test_max, test_min = _load(test_csv)\n    if not test_rows:\n        return {\n            \"ours\": 0.0,\n            \"top_income\": 0.0,\n            \"random_targeting\": 0.0,\n            \"guesser_ours\": 0.0,\n            \"guesser_forest\": 0.0,\n        }\n\n    results = _race_targeting(train_csv, test_rows, test_max, test_min)\n    results.update(_race_response_guessers(train_csv, test_rows, test_max, test_min))\n    return results\n```",
+ "stop_reason": "end_turn",
+ "session_id": "4c31fe9f-6b6e-48ab-bb37-529ffa894920",
+ "total_cost_usd": 0.005273399999999999,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 24208,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 4494,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 24208,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 4494,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 24208,
+   "webSearchRequests": 0,
+   "costUSD": 0.005273399999999999,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "a838195f-9c3f-44a1-a2e7-bb1f3c6075f2"
+}
