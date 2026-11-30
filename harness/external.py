@@ -206,6 +206,44 @@ def fmt(x, pct=False):
     return f"{round(100 * x)}%" if pct else f"{x:.2f}"
 
 
+T7_STANDING = {}  # skill -> T7's share of LLM trials beaten (SS-W so far), for the slides
+
+
+def t7_section(by):
+    """T7 (one hand-written run) against the LLM trials at the same step.
+
+    Kept out of the LLM pools on purpose: one run cannot be ranked by `same` against 4-5, and
+    adding it to a pool would shift every LLM standing. Instead: the share of LLM trials at the
+    same (domain, step) that T7 beats, ties counting half, on the same primary metric."""
+    from t7 import OUT as T7_OUT
+    if not os.path.exists(T7_OUT):
+        return []
+    with open(T7_OUT, newline="") as f:
+        t7 = [r for r in csv.DictReader(f)]
+    L = ["", "## T7 (by hand, one run) against the LLM trials at the same step", "",
+         "Share of T1-T6 trials at the same step that T7 beats (ties half). One run, so this is "
+         "a standing, not a `same`-certified rank.", "",
+         "| Skill | Domain | T7 | LLM median | Baseline | T7 beats |", "|---|---|---|---|---|---|"]
+    for r in t7:
+        sk, d = r["skill"], r["domain"]
+        if sk not in METRICS:
+            continue
+        better = METRICS[sk][0][2]
+        mine = primary(r)
+        others = [primary(o) for o in by[(d, sk)]]
+        others = [o for o in others if o is not None]
+        if mine is None or not others:
+            continue
+        share = sum((mine < o if better == "lower" else mine > o) + 0.5 * (mine == o)
+                    for o in others) / len(others)
+        T7_STANDING[sk] = share
+        pct = sk in ("certify", "spot")
+        label = f"{sk} (ceiling)" if sk in CEILING else sk
+        L.append(f"| {label} | {d} | {fmt(mine, pct)} | {fmt(med(others), pct)} | "
+                 f"{fmt(num(r['baseline']), pct)} | {round(100 * share)}% |")
+    return L
+
+
 # ---------------------------------------------------------------- report
 
 def report(rs, quiet=False):
@@ -304,6 +342,7 @@ def report(rs, quiet=False):
             v = "tie" if ezr.same(g[a], g[b]) else (
                 "reuse better" if st.median(g[b]) > st.median(g[a]) else "reuse worse")
             L.append(f"| {lib} | {st.median(g[a]):.2f} | {st.median(g[b]):.2f} | {v} |")
+    L += t7_section(by)
     with open(OUT, "w") as f:
         f.write("\n".join(L) + "\n")
     if not quiet:

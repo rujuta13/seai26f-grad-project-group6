@@ -61,7 +61,10 @@ def main():
     p.add_argument("--domain", default="ssw")
     p.add_argument("--step", type=int, required=True)
     p.add_argument("--code", required=True)
+    p.add_argument("--path", action="append", default=[],
+                   help="extra import dir, ahead of the repo (T7: its own src/ and root)")
     a = p.parse_args()
+    sys.path[:0] = [os.path.abspath(x) for x in a.path]
     print(json.dumps(score(a.domain, a.step, a.code), default=str))
 
 
