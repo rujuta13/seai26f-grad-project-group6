@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 21589,
+ "duration_api_ms": 21552,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step7.py: choose the best flag set while benchmarking at most `budget` builds.\n\nMethod: budget-limited search over the blind rows. A first batch is spread\nacross the flag families from step1 (round-robin, seeded), so every family gets\na fair look. The remaining builds go one at a time to the unmeasured row with the\nbest predicted score, where the prediction is a k-nearest-neighbour mean of the\nmeasured scores, plus a small bonus for rows far from anything measured. Goal\nhandling and normalisation reuse step1's _load, _input_matrix, _goal_matrix and\nfamilies. Passing `goal` restricts the search to that one goal.\n\"\"\"\nimport numpy as np\nfrom sklearn.neighbors import NearestNeighbors\n\nfrom step1 import _load, _input_matrix, _goal_matrix, families\n\n_INIT_DIVISOR = 3    # share of the budget spent on the family-spread first batch\n_NEIGHBOURS = 5      # neighbours used to predict unmeasured rows\n_EXPLORE_WEIGHT = 0.5\n\n\ndef choose(blind_csv, label, budget=30, goal=None) -> int:\n    \"\"\"Return the index of the best row found, benchmarking at most `budget` rows.\n\n    blind_csv: MOOT csv whose goal cells are all '?'.\n    label(i): returns the goals of row i as {goal column: value}. Called at most\n              `budget` times.\n    goal: optional goal column name; if given, only that goal is optimised.\n    \"\"\"\n    rows, input_cols, max_cols, min_cols = _load(blind_csv)\n    n = len(rows)\n    if n == 0:\n        raise ValueError(\"blind_csv has no rows to choose from\")\n    if budget < 1:\n        raise ValueError(\"budget must be at least 1\")\n\n    if goal is not None:\n        if goal in max_cols:\n            max_cols, min_cols = [goal], []\n        elif goal in min_cols:\n            max_cols, min_cols = [], [goal]\n        else:\n            raise ValueError(f\"unknown goal column: {goal!r}\")\n    if not (max_cols or min_cols):\n        raise ValueError(\"blind_csv has no goal columns to optimise\")\n\n    budget = min(budget, n)\n\n    X = _input_matrix(rows, input_cols)\n    if X.shape[1] == 0:\n        X = np.zeros((n, 1), dtype=float)\n\n    measured = {}\n\n    def measure(i):\n        if i in measured:\n            return\n        if len(measured) >= budget:\n            raise RuntimeError(\"benchmark budget exhausted\")\n        measured[i] = label(i)\n\n    def scores():\n        idxs = sorted(measured)\n        G = _goal_matrix([measured[i] for i in idxs], max_cols, min_cols)\n        mn = G.min(axis=0)\n        mx = G.max(axis=0)\n        span = np.where(mx > mn, mx - mn, 1.0)\n        s = ((G - mn) / span).mean(axis=1)\n        return idxs, s\n\n    # Stage 1: spread the first batch across flag families, round-robin.\n    if input_cols:\n        fam = families(blind_csv)\n    else:\n        fam = [0] * n\n    groups = {}\n    for i, lab in enumerate(fam):\n        groups.setdefault(lab, []).append(i)\n\n    rng = np.random.default_rng(0)\n    queues = []\n    for lab in sorted(groups):\n        members = list(groups[lab])\n        rng.shuffle(members)\n        queues.append(members)\n\n    init_n = min(budget, max(1, budget // _INIT_DIVISOR))\n    pos = 0\n    while len(measured) < init_n:\n        progressed = False\n        for q in queues:\n            if pos < len(q) and len(measured) < init_n:\n                measure(q[pos])\n                progressed = True\n        if not progressed:\n            break\n        pos += 1\n\n    # Stage 2: spend the rest of the budget on the most promising unmeasured rows.\n    while len(measured) < budget:\n        idxs, s = scores()\n        unmeasured = [i for i in range(n) if i not in measured]\n        k = min(_NEIGHBOURS, len(idxs))\n        nn = NearestNeighbors(n_neighbors=k).fit(X[idxs])\n        dist, nb = nn.kneighbors(X[unmeasured], n_neighbors=k)\n        pred = s[nb].mean(axis=1)\n        d = dist.mean(axis=1)\n        d_max = float(d.max())\n        d_norm = d / d_max if d_max > 0 else np.zeros_like(d)\n        acq = pred + _EXPLORE_WEIGHT * d_norm\n        measure(unmeasured[int(np.argmax(acq))])\n\n    idxs, s = scores()\n    return int(idxs[int(np.argmax(s))])\n```",
+ "stop_reason": "end_turn",
+ "session_id": "c51e47a0-967a-4117-990f-6b297f039af4",
+ "total_cost_usd": 0.003595025,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 8441,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 5079,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 8441,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 5079,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 8441,
+   "webSearchRequests": 0,
+   "costUSD": 0.003595025,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "8d96079b-8369-429b-981a-e7a20b849eff"
+}
