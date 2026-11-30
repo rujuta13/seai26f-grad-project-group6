@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 24102,
+ "duration_api_ms": 24088,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step6.py: plain-language justification for the recommended flag set and for single builds.\"\"\"\n\nimport csv\nimport math\n\nimport numpy as np\n\nimport step1\nimport step2\nimport step5\n\n\n_MIN_SUPPORT = 3  # a flag value must appear in this many builds to be discussed\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _raw(train_csv):\n    with open(train_csv, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n    return header, raw\n\n\ndef _goal_names(header):\n    return [h for h in header if h.endswith(\"+\") or h.endswith(\"-\")]\n\n\ndef explain(train_csv) -> str:\n    \"\"\"Plain-language reasons for what makes training builds good.\n\n    Every claim is a count from the training file that a skeptical reader can\n    recompute by hand. These are associations in the sample, not proven causes.\n    \"\"\"\n    header, raw = _raw(train_csv)\n    n = len(raw)\n    if n == 0:\n        return \"No training builds were provided, so nothing can be explained.\"\n\n    goals = _goal_names(header)\n    good = step1.best(train_csv)\n    if not good:\n        return (\n            f\"None of the {n} training builds can be singled out: \"\n            \"no build is Pareto-optimal on the goals \"\n            f\"({', '.join(goals) if goals else 'no goal columns'}).\"\n        )\n\n    in_front = np.zeros(n, dtype=bool)\n    in_front[good] = True\n    base = in_front.mean()\n\n    lines = [\n        f\"Goals: {', '.join(goals)}. A build is 'good' here if no other training build \"\n        \"is at least as good on every goal and strictly better on at least one.\",\n        f\"{len(good)} of {n} training builds ({base:.0%}) meet that test.\",\n        \"The flags most associated with good builds, strongest first \"\n        \"(each line gives the share of builds with that flag value that are good, \"\n        f\"against the overall share of {base:.0%}):\",\n    ]\n\n    shown = 0\n    for name in step5.blame(train_csv):\n        if shown >= 3:\n            break\n        j = header.index(name)\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n\n        best_v, best_gap, best_rate, best_cnt = None, -1.0, 0.0, 0\n        for v in sorted(set(cells)):\n            m = np.array([c == v for c in cells], dtype=bool)\n            cnt = int(m.sum())\n            if cnt < _MIN_SUPPORT:\n                continue\n            rate = float(in_front[m].mean())\n            gap = abs(rate - base)\n            if gap > best_gap:\n                best_v, best_gap, best_rate, best_cnt = v, gap, rate, cnt\n\n        if best_v is None or best_gap == 0.0:\n            continue\n        direction = \"more often\" if best_rate > base else \"less often\"\n        lines.append(\n            f\"- {name} = {best_v!r}: {best_rate:.0%} of the {best_cnt} builds with this \"\n            f\"value are good, so good builds have it {direction} than the {base:.0%} baseline.\"\n        )\n        shown += 1\n\n    if shown == 0:\n        lines.append(\"- No single flag value separates good builds from the rest by enough to report.\")\n\n    lines.append(\n        \"Check: each line can be recomputed by counting rows in the training file. \"\n        \"With a small sample, treat these as leads to test, not established effects.\"\n    )\n    return \"\\n\".join(lines)\n\n\ndef why(train_csv, row) -> str:\n    \"\"\"One or two sentences saying why this build is rated good or bad.\n\n    If the row carries its goal values, the rating is exact: it is checked\n    against the training builds. Otherwise the rating is a model estimate\n    from step2, and the sentence says so.\n    \"\"\"\n    header, raw = _raw(train_csv)\n    goals = _goal_names(header)\n    if not goals:\n        return \"Bad: no goal columns are defined, so this build cannot be rated.\"\n\n    _, _, goal_names, G, n = step1._load(train_csv)\n    vals = {name: _num(row.get(name)) for name in goal_names}\n\n    if n > 0 and all(math.isfinite(v) for v in vals.values()):\n        sign = np.array([-1.0 if name.endswith(\"+\") else 1.0 for name in goal_names])\n        g = sign * np.array([vals[name] for name in goal_names], dtype=float)\n        dominators = np.all(G <= g, axis=1) & np.any(G < g, axis=1)\n        k = int(dominators.sum())\n        if k:\n            return (\n                f\"Bad: {k} of the {n} training builds are at least as good on every goal \"\n                \"and strictly better on at least one, so this build is dominated.\"\n            )\n        return (\n            f\"Good: no one of the {n} training builds is at least as good on every goal \"\n            \"and strictly better on one, so this build is Pareto-optimal on the training data.\"\n        )\n\n    # No usable goal values: fall back to the model estimate.\n    inputs_only = {k: v for k, v in row.items() if k not in goal_names}\n    estimates = step2.guess(train_csv, inputs_only)\n    better, total = 0, 0\n    parts = []\n    for name in goal_names:\n        if name not in estimates:\n            continue\n        est, lo, hi = estimates[name]\n        j = header.index(name)\n        observed = np.array([_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float)\n        observed = observed[np.isfinite(observed)]\n        if observed.size == 0:\n            continue\n        med = float(np.median(observed))\n        minimise = name.endswith(\"-\")\n        ok = est < med if minimise else est > med\n        better += int(ok)\n        total += 1\n        parts.append(f\"{name} estimated {est:.4g} (range {lo:.4g} to {hi:.4g}) vs training median {med:.4g}\")\n\n    if total == 0:\n        return \"Unrated: the row has no goal values and the model has no usable estimates.\"\n    verdict = \"Good\" if better * 2 > total else \"Bad\"\n    return (\n        f\"{verdict} (model estimate, no measured goals): \" + \"; \".join(parts)\n        + f\"; better than the median on {better} of {total} goals.\"\n    )\n```",
+ "stop_reason": "end_turn",
+ "session_id": "1b5153bc-c7a0-400f-ae2b-11f5eed5d0cf",
+ "total_cost_usd": 0.003763275,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 8531,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 5393,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 8531,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 5393,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 8531,
+   "webSearchRequests": 0,
+   "costUSD": 0.003763275,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "5a073285-c31b-45c6-88f9-30e58a684eeb"
+}
