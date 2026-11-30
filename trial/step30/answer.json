@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 16404,
+ "duration_api_ms": 16382,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step30.py: race our targeting and response guesser against simple rivals on test_csv.\n\nThe client asks:\n- \"Does our targeting beat simply mailing our highest-income customers?\"\n- \"Does our response guesser beat an off-the-shelf model?\"\n\nEvery score is lower-is-better. Goals are sign-adjusted so smaller is better,\nthen min-max scaled over the test rows, so a row's targeting score is the sum\nof its scaled goals (0 is best on every goal).\n\nKeys returned:\n- \"ours\": step7.choose with the test rows as the blind pool and budget\n  min(30, number of test rows). Score is the scaled goal sum of the chosen row.\n- \"top_income\": mail the budget highest-INCOME customers and score the best of\n  them by the same scaled goal sum.\n- \"random_search\": the best row among a seeded random sample of the same size.\n- \"forest_tuner\": a greedy scikit-learn random forest tuner with the same budget.\n- \"guesser\": step2.guess point estimates for all goals. Score is the mean\n  absolute error per goal divided by the training standard deviation, averaged.\n- \"forest_regressor\": an off-the-shelf scikit-learn random forest trained on the\n  same training rows, scored the same way as \"guesser\".\n- \"response_guesser\": step2.guess point estimates for the RESPONSE goal alone.\n  Score is the mean absolute error divided by the training standard deviation.\n- \"response_forest\": an off-the-shelf random forest for the RESPONSE goal alone,\n  scored the same way as \"response_guesser\".\n\nKeys that cannot be computed (for example no INCOME column or no RESPONSE\ncolumn) are returned as NaN.\n\"\"\"\n\nimport math\nimport os\nimport tempfile\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\nimport step1\nimport step2\nimport step7\nimport step10\n\n\n_BUDGET = 30\n_SEED = 0\n_FOREST_TREES = 100\n_KEYS = [\n    \"ours\",\n    \"top_income\",\n    \"random_search\",\n    \"forest_tuner\",\n    \"guesser\",\n    \"forest_regressor\",\n    \"response_guesser\",\n    \"response_forest\",\n]\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _scaled_mae(pred, actual, sd):\n    return float(np.mean(np.abs(pred - actual) / sd))\n\n\ndef race(train_csv, test_csv) -> dict[str, float]:\n    \"\"\"Compare our targeting and response guesser with simple rivals on test_csv.\n\n    Returns {method: score} with lower scores better, including the key \"ours\".\n    \"\"\"\n    nan_result = {key: math.nan for key in _KEYS}\n\n    header, train_raw = step10._read(train_csv)\n    _, test_raw = step10._read(test_csv)\n    k = len(header)\n    train_raw = [step10._pad(r, k) for r in train_raw]\n    test_raw = [step10._pad(r, k) for r in test_raw]\n    n_test = len(test_raw)\n\n    goal_cols = [j for j, h in enumerate(header) if h.endswith(\"+\") or h.endswith(\"-\")]\n    input_cols = [\n        j for j, h in enumerate(header)\n        if not (h.endswith(\"+\") or h.endswith(\"-\") or h.endswith(\"X\"))\n    ]\n    input_names = [header[j] for j in input_cols]\n\n    if n_test == 0 or not train_raw or not goal_cols:\n        return nan_result\n\n    goal_set = set(goal_cols)\n    income_j = header.index(\"INCOME\") if \"INCOME\" in header else None\n    resp_cols = [j for j in goal_cols if header[j].startswith(\"RESPONSE\")]\n    resp_j = resp_cols[0] if resp_cols else None\n\n    results = dict(nan_result)\n\n    with tempfile.TemporaryDirectory() as tmp:\n        # One combined file so training and test rows share the same input encoding.\n        combined = os.path.join(tmp, \"combined.csv\")\n        step10._write(combined, header, train_raw + test_raw)\n        _, X_all, gnames, G_all, _ = step1._load(combined)\n        n_tr = len(train_raw)\n        X_tr, X_te = X_all[:n_tr], X_all[n_tr:]\n        G_tr, G_te = G_all[:n_tr], G_all[n_tr:]\n        if X_te.shape[1] == 0:\n            X_tr = np.zeros((n_tr, 1))\n            X_te = np.zeros((n_test, 1))\n\n        # Scaled goal sum for each test row (lower is better).\n        lo = G_te.min(axis=0)\n        hi = G_te.max(axis=0)\n        rng = np.where(hi - lo > 0, hi - lo, 1.0)\n        S = ((G_te - lo) / rng).sum(axis=1)\n\n        budget = min(_BUDGET, n_test)\n\n        # Ours: step7 targeting on a blind copy of the test file.\n        blind = os.path.join(tmp, \"blind.csv\")\n        blind_rows = [\n            [\"?\" if j in goal_set else c for j, c in enumerate(r)] for r in test_raw\n        ]\n        step10._write(blind, header, blind_rows)\n\n        def label(i):\n            return {header[j]: _num(test_raw[i][j]) for j in goal_cols}\n\n        pick = step7.choose(blind, label, budget=budget)\n        results[\"ours\"] = float(S[pick])\n\n        # Top-income rival: mail the budget highest-INCOME customers, score the best.\n        if income_j is not None:\n            income = np.array([_num(r[income_j]) for r in test_raw], dtype=float)\n            key_vals = np.where(np.isfinite(income), -income, np.inf)\n            order = sorted(range(n_test), key=lambda i: (key_vals[i], i))\n            top_picks = np.array(order[:budget], dtype=int)\n            results[\"top_income\"] = float(S[top_picks].min())\n\n        # Random search with the same budget.\n        rs = np.random.default_rng(_SEED)\n        rand_picks = rs.choice(n_test, size=budget, replace=False)\n        results[\"random_search\"] = float(S[rand_picks].min())\n\n        # Off-the-shelf greedy forest tuner with the same budget.\n        results[\"forest_tuner\"] = step10._forest_search(X_te, S, budget)\n\n        # Goal-wide prediction race: error scale from training goal spread.\n        sd_goal = G_tr.std(axis=0)\n        sd_goal = np.where(sd_goal > 0, sd_goal, 1.0)\n\n        rf_all = RandomForestRegressor(\n            n_estimators=_FOREST_TREES, random_state=_SEED, n_jobs=1\n        )\n        rf_all.fit(X_tr, G_tr)\n        pred_rf = np.asarray(rf_all.predict(X_te), dtype=float).reshape(n_test, -1)\n        results[\"forest_regressor\"] = _scaled_mae(pred_rf, G_te, sd_goal)\n\n        sign = np.array([-1.0 if g.endswith(\"+\") else 1.0 for g in gnames])\n        Pg = np.zeros((n_test, len(gnames)), dtype=float)\n        for i, r in enumerate(test_raw):\n            row = {name: r[j] for name, j in zip(input_names, input_cols)}\n            est = step2.guess(train_csv, row)\n            for c, g in enumerate(gnames):\n                Pg[i, c] = sign[c] * est[g][0]\n        results[\"guesser\"] = _scaled_mae(Pg, G_te, sd_goal)\n\n        # Response-only race: step2 guesser versus an off-the-shelf forest.\n        if resp_j is not None:\n            resp_name = header[resp_j]\n            y_tr = np.array([_num(r[resp_j]) for r in train_raw], dtype=float)\n            y_te = np.array([_num(r[resp_j]) for r in test_raw], dtype=float)\n            tr_ok = np.isfinite(y_tr)\n            te_ok = np.isfinite(y_te)\n            if tr_ok.sum() >= 2 and te_ok.any():\n                sd_resp = float(y_tr[tr_ok].std())\n                sd_resp = sd_resp if sd_resp > 0 else 1.0\n\n                errs = []\n                for i in np.flatnonzero(te_ok):\n                    row = {name: test_raw[i][j] for name, j in zip(input_names, input_cols)}\n                    est = step2.guess(train_csv, row)\n                    if resp_name in est:\n                        errs.append(abs(est[resp_name][0] - y_te[i]) / sd_resp)\n                if errs:\n                    results[\"response_guesser\"] = float(np.mean(errs))\n\n                rf_resp = RandomForestRegressor(\n                    n_estimators=_FOREST_TREES, random_state=_SEED, n_jobs=1\n                )\n                rf_resp.fit(X_tr[tr_ok], y_tr[tr_ok])\n                pred_resp = np.asarray(rf_resp.predict(X_te[te_ok]), dtype=float)\n                results[\"response_forest\"] = float(\n                    np.mean(np.abs(pred_resp - y_te[te_ok]) / sd_resp)\n                )\n\n    return {key: float(results[key]) for key in _KEYS}\n```",
+ "stop_reason": "end_turn",
+ "session_id": "ae04ec57-e1f1-4fc1-b380-4a40d8876004",
+ "total_cost_usd": 0.006943275,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 36091,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 4863,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 36091,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 4863,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 36091,
+   "webSearchRequests": 0,
+   "costUSD": 0.006943275,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "8805a473-6eb3-481a-bf67-0c6e26c3d8dc"
+}
