@@ -9,7 +9,7 @@ with the same SCORE_TIMEOUT as the LLM runs. new_loc is the lines added under sr
 domains/ since tag N-1 (harness/loc.py; tag 0 is the empty scaffold), as docs/claim.md says.
 
 results/t7.csv is rewritten in full on every run; results/results.csv (the LLM runs) is
-never touched. claims.py, external.py and slides/make_figs.py read both via `with_t7`.
+never touched. claims.py, external.py and harness/make_figs.py read both via `with_t7`.
 
 Tags must be ancestors of HEAD: the old `step1`..`step30` tags from origin/ladders are not
 T7 and are refused.
