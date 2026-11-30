@@ -1,0 +1,16 @@
+{
+ "domain": "ssw",
+ "step": 10,
+ "skill": "race",
+ "ok": true,
+ "score": null,
+ "baseline": null,
+ "better": null,
+ "extra": {
+  "ours": 0.4410619280803388,
+  "random_search": 0.4893458817242928,
+  "forest_tuner": 0.32626440798977896,
+  "guesser": 0.3798542759013132,
+  "forest_regressor": 0.4628830201928644
+ }
+}
