@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 24080,
+ "duration_api_ms": 24057,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step6.py: plain-language justification of the recommended flag set and of single builds.\n\nReuses step1 for loading, goal normalisation and the Pareto front, step3 for\nthe significance check, and step5 for the blame ordering.\n\"\"\"\nimport numpy as np\n\nfrom step1 import _load, _input_matrix, _goal_matrix, best\nfrom step3 import same\nimport step5\n\n_TOP_COLS = 3\n\n\ndef _norm_params(G):\n    mn = G.min(axis=0)\n    mx = G.max(axis=0)\n    span = np.where(mx > mn, mx - mn, 1.0)\n    return mn, span\n\n\ndef _goal_score(G, mn, span):\n    return ((G - mn) / span).mean(axis=1)\n\n\ndef explain(train_csv) -> str:\n    \"\"\"Reasons, in plain words, for what makes rows good.\"\"\"\n    rows, input_cols, max_cols, min_cols = _load(train_csv)\n    n = len(rows)\n    if n == 0:\n        return \"No training rows, so no flag set can be recommended.\"\n    goals = list(max_cols) + list(min_cols)\n    if not goals:\n        return \"The file has no goal columns, so nothing can be rated good.\"\n\n    G = _goal_matrix(rows, max_cols, min_cols)\n    picks = best(train_csv)\n    if not picks:\n        return \"No row is rated good, so no flag set is recommended.\"\n\n    top = picks[0]\n    top_row = rows[top]\n    lines = []\n    lines.append(\n        f\"Recommended row: training row {top} of {n}. It is on the Pareto front: \"\n        \"no other training row is at least as good on every goal and strictly \"\n        \"better on at least one.\"\n    )\n    lines.append(\n        f\"The front holds {len(picks)} kept rows (capped at 5% of rows), ranked by \"\n        \"mean min-max-normalised goal value.\"\n    )\n\n    lines.append(\"Goal values for the recommended row, and how it compares:\")\n    for c in goals:\n        vals = np.array([float(r[c]) for r in rows], dtype=float)\n        v = float(top_row[c])\n        if c.endswith(\"+\"):\n            share = float(np.mean(vals < v)) * 100.0\n            lines.append(f\"  {c} = {v:g}: higher than {share:.0f}% of training rows.\")\n        else:\n            share = float(np.mean(vals > v)) * 100.0\n            lines.append(f\"  {c} = {v:g}: lower than {share:.0f}% of training rows.\")\n\n    X = _input_matrix(rows, input_cols)\n    rate_top = X[picks].mean(axis=0)\n    rate_all = X.mean(axis=0)\n    diff = rate_top - rate_all\n    order = np.argsort(-diff, kind=\"stable\")\n    lines.append(\n        \"Input columns switched on more often in the kept rows than overall \"\n        \"(share on in kept rows vs all rows):\"\n    )\n    shown = 0\n    for i in order:\n        if diff[i] <= 0 or shown >= _TOP_COLS:\n            break\n        lines.append(\n            f\"  {input_cols[int(i)]}: {rate_top[i] * 100:.0f}% vs {rate_all[i] * 100:.0f}%\"\n        )\n        shown += 1\n    if shown == 0:\n        lines.append(\"  none; no input column is switched on more often in kept rows.\")\n\n    blame = step5.blame(train_csv)\n    if blame:\n        lines.append(\n            \"Columns the training data most associates with bad rows (avoid these): \"\n            + \", \".join(blame[:_TOP_COLS])\n            + \".\"\n        )\n\n    picked_set = set(picks)\n    rest = [i for i in range(n) if i not in picked_set]\n    if rest:\n        lines.append(\n            \"Check against the other rows (permutation test, 5% level, raw goal values):\"\n        )\n        for c in goals:\n            vals = [float(r[c]) for r in rows]\n            kept_vals = [vals[i] for i in picks]\n            rest_vals = [vals[i] for i in rest]\n            if same(kept_vals, rest_vals):\n                lines.append(f\"  {c}: no significant difference from the other rows.\")\n            else:\n                lines.append(f\"  {c}: significantly different from the other rows.\")\n\n    return \"\\n\".join(lines)\n\n\ndef why(train_csv, row) -> str:\n    \"\"\"One or two sentences on why this row (goals included) is good or bad.\"\"\"\n    rows, input_cols, max_cols, min_cols = _load(train_csv)\n    if not rows:\n        return \"There are no training rows to compare against, so this build cannot be rated.\"\n    if not (max_cols or min_cols):\n        return \"The file has no goal columns, so this build cannot be rated.\"\n\n    G = _goal_matrix(rows, max_cols, min_cols)\n    g = _goal_matrix([row], max_cols, min_cols)[0]\n\n    ge = np.all(G >= g, axis=1)\n    gt = np.any(G > g, axis=1)\n    dominators = np.flatnonzero(ge & gt)\n\n    mn, span = _norm_params(G)\n    train_score = _goal_score(G, mn, span)\n    row_score = float(((g - mn) / span).mean())\n    pct = float(np.mean(train_score <= row_score)) * 100.0\n\n    if dominators.size == 0:\n        verdict = (\n            \"good, because no training row is at least as good on every goal and \"\n            \"strictly better on one, so it is on the Pareto front\"\n        )\n    else:\n        verdict = (\n            f\"bad, because {dominators.size} training row(s) are at least as good on \"\n            f\"every goal and strictly better on at least one (for example row \"\n            f\"{int(dominators[0])})\"\n        )\n\n    sentence = (\n        f\"This build is rated {verdict}; its average normalised goal value is \"\n        f\"higher than {pct:.0f}% of training rows.\"\n    )\n\n    blamed_on = []\n    for c in step5.blame(train_csv)[:_TOP_COLS]:\n        try:\n            if float(row.get(c, 0.0)) != 0.0:\n                blamed_on.append(c)\n        except (TypeError, ValueError):\n            continue\n    if blamed_on:\n        sentence += (\n            \" It switches on \" + \", \".join(blamed_on)\n            + \", which the training data most associates with bad rows.\"\n        )\n    return sentence\n```",
+ "stop_reason": "end_turn",
+ "session_id": "a9620689-53ea-4ae3-9682-8a533abb5d13",
+ "total_cost_usd": 0.0036153999999999995,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 6292,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 5657,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 6292,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 5657,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 6292,
+   "webSearchRequests": 0,
+   "costUSD": 0.0036153999999999995,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "b06e3302-f662-4563-b829-35786031f90d"
+}

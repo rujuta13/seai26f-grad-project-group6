@@ -1,0 +1,14 @@
+{
+ "domain": "ssw",
+ "step": 6,
+ "skill": "justify",
+ "ok": true,
+ "score": null,
+ "baseline": null,
+ "better": null,
+ "extra": {
+  "columns_mentioned": 7,
+  "explain_words": 141,
+  "why_words": 53
+ }
+}
