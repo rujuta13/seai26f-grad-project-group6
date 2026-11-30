@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 21691,
+ "duration_api_ms": 21665,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step20.py: race our shortlist and penalty guesser against simple rivals on test_csv.\n\nShortlist race: our method ranks the test rows by the goal values step2 predicts\nfrom their flags, then keeps the top 5%. The rival is the simple \"top overall\nrating\" list, which keeps the rows with the highest OVR. Each shortlist is scored\nby the mean min-max-normalised true goal value of its members (higher is better).\n\nPenalty race: our step2 neighbour estimate of Penalties+ against an off-the-shelf\nrandom-forest regressor on the same flags. Scored as the negative mean absolute\nerror, scaled by the penalty range on the test set (higher is better).\n\"\"\"\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\nimport step2\nfrom step1 import _load, _input_matrix, _goal_matrix\n\n_SHORTLIST_FRACTION = 0.05\n_OVR = \"OVR\"\n_PENALTY = \"Penalties+\"\n_SEED = 0\n_FOREST_TREES = 200\n\n\ndef _shortlist_size(n):\n    return max(1, int(np.floor(_SHORTLIST_FRACTION * n)))\n\n\ndef _race_shortlists(train_csv, test_rows, test_max, test_min):\n    n = len(test_rows)\n    goals = list(test_max) + list(test_min)\n    k = min(_shortlist_size(n), n)\n\n    # True goals, larger is better (min goals negated), and their normalisation.\n    G = _goal_matrix(test_rows, test_max, test_min)\n    mn = G.min(axis=0)\n    mx = G.max(axis=0)\n    span = np.where(mx > mn, mx - mn, 1.0)\n\n    def normalised(M):\n        return ((M - mn) / span).mean(axis=1)\n\n    true_score = normalised(G)\n\n    # Sign vector so predicted raw goals are on the same larger-is-better scale.\n    sign = np.array([1.0] * len(test_max) + [-1.0] * len(test_min), dtype=float)\n\n    # Our shortlist: rank test rows by step2's predicted goals.\n    P = np.array(\n        [[step2.guess(train_csv, r)[g][0] for g in goals] for r in test_rows],\n        dtype=float,\n    )\n    pred_score = normalised(P * sign)\n    ours_pick = np.argsort(-pred_score, kind=\"stable\")[:k]\n\n    # Rival: the top k rows by overall rating.\n    ovr = np.array([float(r.get(_OVR, 0.0)) for r in test_rows], dtype=float)\n    ovr_pick = np.argsort(-ovr, kind=\"stable\")[:k]\n\n    return {\n        \"ours\": float(true_score[ours_pick].mean()),\n        \"top_ovr\": float(true_score[ovr_pick].mean()),\n    }\n\n\ndef _race_penalty_guessers(train_csv, test_rows, test_max, test_min):\n    goals = list(test_max) + list(test_min)\n    if _PENALTY not in goals:\n        raise ValueError(f\"test_csv has no {_PENALTY!r} goal column\")\n\n    train_rows, train_inputs, _, _ = _load(train_csv)\n    y_true = np.array([float(r[_PENALTY]) for r in test_rows], dtype=float)\n    span = float(y_true.max() - y_true.min())\n    span = span if span > 0 else 1.0\n\n    # Our guesser: step2 neighbour estimate of Penalties+ from each test row's flags.\n    pred_ours = np.array(\n        [step2.guess(train_csv, r)[_PENALTY][0] for r in test_rows], dtype=float\n    )\n\n    # Off-the-shelf rival: random forest on the same flags.\n    Xtr = _input_matrix(train_rows, train_inputs)\n    Xte = _input_matrix(test_rows, train_inputs)\n    ytr = np.array([float(r[_PENALTY]) for r in train_rows], dtype=float)\n    if Xtr.shape[1] == 0:\n        Xtr = np.zeros((len(train_rows), 1), dtype=float)\n        Xte = np.zeros((len(test_rows), 1), dtype=float)\n    forest = RandomForestRegressor(n_estimators=_FOREST_TREES, random_state=_SEED)\n    forest.fit(Xtr, ytr)\n    pred_forest = forest.predict(Xte)\n\n    def score(pred):\n        return -float(np.abs(pred - y_true).mean()) / span\n\n    return {\n        \"guesser_ours\": score(pred_ours),\n        \"guesser_forest\": score(pred_forest),\n    }\n\n\ndef race(train_csv, test_csv) -> dict[str, float]:\n    \"\"\"Race our shortlist and penalty guesser against simple rivals on test_csv.\n\n    Returns {method: score}, higher is better, always including \"ours\".\n    Shortlist keys: \"ours\" (our predicted shortlist), \"top_ovr\" (the top\n    overall-rating list). Both score the mean min-max-normalised true goal value\n    of the shortlisted rows. Guesser keys: \"guesser_ours\" (step2 estimate of\n    Penalties+) and \"guesser_forest\" (random forest), scored as the negative\n    range-scaled mean absolute error.\n    \"\"\"\n    test_rows, _, test_max, test_min = _load(test_csv)\n    if not test_rows:\n        return {\"ours\": 0.0, \"top_ovr\": 0.0, \"guesser_ours\": 0.0, \"guesser_forest\": 0.0}\n\n    results = _race_shortlists(train_csv, test_rows, test_max, test_min)\n    results.update(_race_penalty_guessers(train_csv, test_rows, test_max, test_min))\n    return results\n```",
+ "stop_reason": "end_turn",
+ "session_id": "de257d06-02e8-46cf-b0f2-709336d94a94",
+ "total_cost_usd": 0.0049450250000000005,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 18845,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 5178,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 18845,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 5178,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 18845,
+   "webSearchRequests": 0,
+   "costUSD": 0.0049450250000000005,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "ae4a92b3-d47f-46f3-8d3d-73a27796d111"
+}
