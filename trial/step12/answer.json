@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 4566,
+ "duration_api_ms": 4556,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step12.py: guess each goal for a build before benchmarking it.\n\nPenalties and strength (and every other goal) are estimated by the step2\nforest models. The point estimate is the forest prediction. The low..high\nrange is the 5th to 95th percentile of out-of-bag residuals, so a wide range\nmeans the forest has been less accurate on similar rows, and a narrow range\nmeans it has been more accurate.\n\"\"\"\n\nimport math\n\nimport step2\n\n\ndef guess(train_csv, row) -> dict[str, tuple[float, float, float]]:\n    \"\"\"Return {goal: (estimate, low, high)} for every goal of the training file.\n\n    `row` is a dict of input column values with the goal columns removed.\n    low..high is the range the true value is expected to fall in. Extra keys\n    in `row` that are not input columns are ignored.\n    \"\"\"\n    inputs_only = {k: v for k, v in dict(row).items() if not (\n        k.endswith(\"+\") or k.endswith(\"-\")\n    )}\n    estimates = step2.guess(train_csv, inputs_only)\n\n    result = {}\n    for goal, (est, lo, hi) in estimates.items():\n        e = float(est)\n        low = float(lo)\n        high = float(hi)\n        if not math.isfinite(e):\n            e = 0.0\n        if not math.isfinite(low):\n            low = e\n        if not math.isfinite(high):\n            high = e\n        low, high = min(low, e), max(high, e)\n        result[goal] = (e, low, high)\n    return result\n```",
+ "stop_reason": "end_turn",
+ "session_id": "42f351fa-473b-4d32-b08c-05a44a76580b",
+ "total_cost_usd": 0.0032564000000000004,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 22204,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 961,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 22204,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 961,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 22204,
+   "webSearchRequests": 0,
+   "costUSD": 0.0032564000000000004,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "6afb6ff7-83ee-4146-a0ef-95a1bc4cc8e0"
+}
