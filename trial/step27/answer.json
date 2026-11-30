@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 2563,
+ "duration_api_ms": 2526,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step27.py: choose the best customers to target, with a limited test-mailing budget.\n\nThe client's two requests map onto this function as follows:\n  - Best customers to target while test-mailing only 50 people: call with\n    budget=50 and no goal, so every goal counts.\n  - If store visits matter more than web orders: call with goal set to\n    \"NUMSTOREPURCHASES+\" so only store purchases are optimised.\n\nThe budget-limited search is step17's choose, which delegates to step7's\nsearch, reused unchanged. This module only fixes the public signature.\n\"\"\"\nimport step17\n\n\ndef choose(blind_csv, label, budget=30, goal=None) -> int:\n    \"\"\"Return the index of the best row found, benchmarking at most `budget` rows.\n\n    blind_csv: MOOT csv whose goal cells are all '?'.\n    label(i): returns the goals of row i as {goal column: value}. Called at most\n              `budget` times.\n    goal: optional goal column name; if given, only that goal is optimised.\n    \"\"\"\n    return step17.choose(blind_csv, label, budget=budget, goal=goal)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "0674d45a-1f37-4014-acf3-fa8511e5f84b",
+ "total_cost_usd": 0.003135025,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 22773,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 576,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 22773,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 576,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 22773,
+   "webSearchRequests": 0,
+   "costUSD": 0.003135025,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "737e8209-db33-452a-9a9d-9f6b947cc52e"
+}
