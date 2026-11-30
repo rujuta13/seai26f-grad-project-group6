@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 23828,
+ "duration_api_ms": 23812,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step2.py: guess each goal's value for a flag set before benchmarking it.\n\nModel: one random forest per goal, fitted on the training rows. The point\nestimate is the forest prediction. The low/high range comes from the\nout-of-bag residual quantiles (5th and 95th percentiles), so it reflects how\nfar the forest's predictions have actually missed on rows it did not train on.\nGoals that are strictly positive are modelled on a log scale, which keeps\nthe estimates and ranges positive.\n\"\"\"\n\nimport csv\nimport math\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\n\n_CACHE = {}\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _read_schema(header):\n    inputs, goals = [], []\n    for j, name in enumerate(header):\n        if name.endswith(\"+\") or name.endswith(\"-\"):\n            goals.append((name, j))\n        elif name.endswith(\"X\"):\n            continue\n        else:\n            inputs.append((name, j))\n    return inputs, goals\n\n\ndef _encode_train(raw, inputs):\n    \"\"\"Build the training input matrix and the per-column encoders.\"\"\"\n    n = len(raw)\n    X = np.zeros((n, len(inputs)), dtype=float)\n    encoders = []\n    for c, (_, j) in enumerate(inputs):\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        try:\n            X[:, c] = [float(v) for v in cells]\n            encoders.append(None)  # numeric column\n        except ValueError:\n            codes = {}\n            for i, v in enumerate(cells):\n                X[i, c] = codes.setdefault(v, len(codes))\n            encoders.append(codes)  # categorical column\n    return X, encoders\n\n\ndef _encode_row(row, inputs, encoders):\n    \"\"\"Encode one row dict with the same mapping used for training.\"\"\"\n    x = np.zeros(len(inputs), dtype=float)\n    for c, ((name, _), codes) in enumerate(zip(inputs, encoders)):\n        value = row.get(name)\n        if codes is None:\n            v = _num(value)\n            x[c] = 0.0 if math.isnan(v) else v\n        else:\n            x[c] = codes.get(\"\" if value is None else str(value), -1.0)\n    return x\n\n\ndef _fit_goal(X, y):\n    \"\"\"Fit one goal. Returns a dict describing how to predict it.\"\"\"\n    ok = np.isfinite(y)\n    Xk, yk = X[ok], y[ok]\n    info = {\n        \"min\": float(yk.min()) if yk.size else 0.0,\n        \"max\": float(yk.max()) if yk.size else 0.0,\n        \"median\": float(np.median(yk)) if yk.size else 0.0,\n        \"rf\": None,\n        \"log\": False,\n        \"res_lo\": 0.0,\n        \"res_hi\": 0.0,\n    }\n    if yk.size < 10:\n        return info\n\n    log = bool(np.all(yk > 0))\n    target = np.log(yk) if log else yk\n\n    rf = RandomForestRegressor(\n        n_estimators=300,\n        min_samples_leaf=2,\n        bootstrap=True,\n        oob_score=True,\n        random_state=0,\n        n_jobs=1,\n    )\n    rf.fit(Xk, target)\n\n    oob = rf.oob_prediction_\n    good = np.isfinite(oob)\n    if good.sum() >= 5:\n        resid = target[good] - oob[good]\n        info[\"res_lo\"] = float(np.quantile(resid, 0.05))\n        info[\"res_hi\"] = float(np.quantile(resid, 0.95))\n    info[\"rf\"] = rf\n    info[\"log\"] = log\n    return info\n\n\ndef _fit(train_csv):\n    if train_csv in _CACHE:\n        return _CACHE[train_csv]\n\n    with open(train_csv, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n\n    inputs, goals = _read_schema(header)\n    X, encoders = _encode_train(raw, inputs)\n\n    models = {}\n    for name, j in goals:\n        y = np.array(\n            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float\n        )\n        models[name] = _fit_goal(X, y)\n\n    _CACHE[train_csv] = (inputs, encoders, models)\n    return _CACHE[train_csv]\n\n\ndef guess(train_csv, row) -> dict[str, tuple[float, float, float]]:\n    \"\"\"Return {goal: (estimate, low, high)} for every goal of the training file.\n\n    `row` is a dict of input column values with the goal columns removed.\n    low..high is the range the true value is expected to fall in (the 5th to\n    95th percentile of out-of-bag residuals, applied to the forest prediction).\n    \"\"\"\n    inputs, encoders, models = _fit(train_csv)\n    x = _encode_row(row, inputs, encoders).reshape(1, -1)\n\n    result = {}\n    for goal, info in models.items():\n        if info[\"rf\"] is None:\n            # Too few rows to fit a model: fall back to the observed spread.\n            result[goal] = (info[\"median\"], info[\"min\"], info[\"max\"])\n            continue\n\n        pred = float(info[\"rf\"].predict(x)[0])\n        lo_t = pred + info[\"res_lo\"]\n        hi_t = pred + info[\"res_hi\"]\n\n        if info[\"log\"]:\n            est, low, high = math.exp(pred), math.exp(lo_t), math.exp(hi_t)\n        else:\n            est, low, high = pred, lo_t, hi_t\n\n        low, high = min(low, est), max(high, est)\n        result[goal] = (float(est), float(low), float(high))\n\n    return result\n```",
+ "stop_reason": "end_turn",
+ "session_id": "37dd8bc4-2935-44ee-b364-b17f256a1217",
+ "total_cost_usd": 0.0028028999999999997,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 2504,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 4979,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 2504,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 4979,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 2504,
+   "webSearchRequests": 0,
+   "costUSD": 0.0028028999999999997,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "902036d7-501c-4e11-95a5-fd260bb6e345"
+}
