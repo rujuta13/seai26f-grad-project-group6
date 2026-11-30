@@ -1,0 +1,239 @@
+Use the Python 3.13 standard library plus scikit-learn 1.7 and numpy 1.26. No other third-party packages.
+
+Data conventions:
+- Data files are csv files (MOOT format). Column names ending in "+" are goals to maximise,
+  "-" goals to minimise; names ending in "X" are ignored; every other column is an input.
+- A *row* is a dict {column name: value}; numbers are floats, other cells are strings.
+- Row indices count data rows of a csv from 0 (header excluded).
+- `train_csv` / `test_csv` are paths to such files, about 800 / 200 rows.
+
+The data file starts like this (header, then two rows):
+```
+ee_instrument,simplifycfg,ipsccp,called_value_propagation,basicaa,instcombine,inline,mergereturn,jump_threading,pgo_memop_opt,tailcallelim,licm,sink,gvn,sccp,adce,Performance-,Cpu-
+0,0,1,1,1,0,0,1,0,0,1,1,1,1,1,0,83410.8,25.99058
+0,0,1,0,0,1,0,0,1,0,1,1,0,0,0,0,68394.6,26.097711
+```
+
+Earlier steps of this project. Their files sit in the same directory as yours and can be imported (e.g. `from step1 import ...`):
+
+### step1.py
+```python
+"""step1.py: flag-family clustering and best-flag-set selection.
+
+No earlier step modules were available to import from, so the shared CSV
+loading and feature helpers are defined here.
+"""
+import csv
+import math
+
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
+
+
+def _load(path):
+    """Read a MOOT csv and split its columns into inputs and goals.
+
+    Returns (rows, input_cols, max_cols, min_cols). Columns ending in "X" are
+    ignored, "+" columns are maximised, "-" columns are minimised, and every
+    other column is an input.
+    """
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f)
+        cols = reader.fieldnames or []
+        rows = [dict(r) for r in reader]
+
+    inputs, max_cols, min_cols = [], [], []
+    for c in cols:
+        if c.endswith("X"):
+            continue
+        if c.endswith("+"):
+            max_cols.append(c)
+        elif c.endswith("-"):
+            min_cols.append(c)
+        else:
+            inputs.append(c)
+    return rows, inputs, max_cols, min_cols
+
+
+def _input_matrix(rows, input_cols):
+    return np.array([[float(r[c]) for c in input_cols] for r in rows], dtype=float)
+
+
+def _goal_matrix(rows, max_cols, min_cols):
+    """Goals as a matrix where larger is always better (min goals negated)."""
+    data = []
+    for r in rows:
+        vals = [float(r[c]) for c in max_cols] + [-float(r[c]) for c in min_cols]
+        data.append(vals)
+    return np.array(data, dtype=float)
+
+
+def families(train_csv) -> list[int]:
+    """Cluster the flag combinations into families.
+
+    Uses k-means on the input (flag) columns. The number of clusters is chosen
+    from 3..8 by silhouette score. Returns one label per data row, in file order.
+    """
+    rows, input_cols, _, _ = _load(train_csv)
+    X = _input_matrix(rows, input_cols)
+    n = X.shape[0]
+    if n == 0:
+        return []
+
+    best_k, best_labels, best_score = None, None, -math.inf
+    for k in range(3, min(8, n - 1) + 1):
+        km = KMeans(n_clusters=k, n_init=10, random_state=0)
+        labels = km.fit_predict(X)
+        if len(set(labels.tolist())) < 2:
+            continue
+        score = silhouette_score(X, labels)
+        if score > best_score:
+            best_k, best_labels, best_score = k, labels, score
+
+    if best_labels is None:
+        # Too few rows for a meaningful silhouette search: one family.
+        return [0] * n
+    return [int(l) for l in best_labels]
+
+
+def best(train_csv) -> list[int]:
+    """Return indices of the unusually good rows.
+
+    A row is good if no other row is at least as good on every goal and
+    strictly better on at least one (the Pareto front). If the front holds
+    more than 5% of rows, the front is ranked by mean min-max-normalised goal
+    value and cut to the top 5%. Indices are returned best first.
+    """
+    rows, _, max_cols, min_cols = _load(train_csv)
+    G = _goal_matrix(rows, max_cols, min_cols)
+    n = G.shape[0]
+    if n == 0 or G.shape[1] == 0:
+        return []
+
+    dominated = np.zeros(n, dtype=bool)
+    for i in range(n):
+        ge = np.all(G >= G[i], axis=1)
+        gt = np.any(G > G[i], axis=1)
+        dominated[i] = np.any(ge & gt)
+    front = np.flatnonzero(~dominated)
+
+    mn = G.min(axis=0)
+    mx = G.max(axis=0)
+    span = np.where(mx > mn, mx - mn, 1.0)
+    score = ((G - mn) / span).mean(axis=1)
+
+    cap = int(math.floor(0.05 * n))
+    if cap <= 0:
+        return []
+    order = front[np.argsort(-score[front], kind="stable")]
+    return [int(i) for i in order[:cap]]
+```
+
+### step2.py
+```python
+"""step2.py: guess the performance and CPU cost of a flag set before benchmarking.
+
+Method: k-nearest-neighbour regression on the flag columns. The estimate is the
+mean goal value of the k closest training rows. The interval is the estimate
+plus or minus the 80th percentile of leave-one-out absolute residuals, measured
+per goal on the training data. Fitted state is cached per training file.
+"""
+import functools
+
+import numpy as np
+from sklearn.neighbors import NearestNeighbors
+
+from step1 import _load, _input_matrix
+
+_K = 10          # neighbours used for the estimate
+_LEVEL = 0.8     # nominal coverage of the low..high range
+
+
+def _goal_names(max_cols, min_cols):
+    return list(max_cols) + list(min_cols)
+
+
+@functools.lru_cache(maxsize=8)
+def _fit(train_csv):
+    """Fit the neighbour model and calibrate interval widths once per file."""
+    rows, input_cols, max_cols, min_cols = _load(train_csv)
+    goals = _goal_names(max_cols, min_cols)
+    X = _input_matrix(rows, input_cols)
+    Y = np.array([[float(r[g]) for g in goals] for r in rows], dtype=float)
+    n = X.shape[0]
+
+    if n == 0:
+        return input_cols, goals, X, Y, None, None, 0
+
+    if n < 3:
+        # Too little data for neighbours: use the training mean and range.
+        return input_cols, goals, X, Y, None, np.zeros(len(goals)), 0
+
+    k = min(_K, n - 1)
+    nn = NearestNeighbors(n_neighbors=k)
+    nn.fit(X)
+
+    # Leave-one-out residuals on the training rows, used to size the interval.
+    _, idx = nn.kneighbors(X, n_neighbors=min(k + 1, n))
+    preds = np.empty_like(Y)
+    for i in range(n):
+        keep = [int(j) for j in idx[i] if int(j) != i][:k]
+        preds[i] = Y[keep].mean(axis=0)
+    resid = np.abs(Y - preds)
+    half_width = np.quantile(resid, _LEVEL, axis=0)
+
+    return input_cols, goals, X, Y, nn, half_width, k
+
+
+def guess(train_csv, row) -> dict[str, tuple[float, float, float]]:
+    """Estimate every goal for a flag set given as a row of input columns.
+
+    `row` has its goal columns removed. Returns {goal: (estimate, low, high)}
+    where low..high is the range the true value is fairly sure to fall in.
+    """
+    input_cols, goals, X, Y, nn, half_width, k = _fit(train_csv)
+
+    if Y.shape[0] == 0:
+        return {g: (0.0, float("-inf"), float("inf")) for g in goals}
+
+    if nn is None:
+        # Fallback for tiny training sets: mean and full observed range.
+        est = Y.mean(axis=0)
+        lo = Y.min(axis=0)
+        hi = Y.max(axis=0)
+        return {
+            g: (float(est[j]), float(lo[j]), float(hi[j]))
+            for j, g in enumerate(goals)
+        }
+
+    x = np.array(
+        [[float(row.get(c, 0.0)) for c in input_cols]], dtype=float
+    )
+    _, idx = nn.kneighbors(x, n_neighbors=k)
+    est = Y[idx[0]].mean(axis=0)
+
+    low = est - half_width
+    high = est + half_width
+    low = np.minimum(low, est)
+    high = np.maximum(high, est)
+
+    return {
+        g: (float(est[j]), float(low[j]), float(high[j]))
+        for j, g in enumerate(goals)
+    }
+```
+
+Step 3: certify.
+The client asks:
+  - "Turning on `inline` looked faster last week; is that real or just run-to-run noise?"
+  - "Are my two favourite flag sets actually different, or should I pick the simpler one?"
+
+Write step3.py defining exactly these functions:
+def same(xs, ys) -> bool
+    xs, ys: lists of numbers (e.g. run times). True if they are NOT really different
+    (the gap is noise), False if the difference is real.
+
+Reuse the code in the earlier steps wherever you can: import what you need from them instead of rewriting it, and write only what is new.
+
+Reply with the complete step3.py in one ```python block.

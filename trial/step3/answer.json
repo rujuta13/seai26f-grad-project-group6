@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 6325,
+ "duration_api_ms": 6301,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step3.py: certify whether two sets of measurements really differ.\n\nMethod: two-sided permutation test on the difference of means. The observed gap\nis compared with the gaps produced by randomly re-splitting the pooled values.\nThe p-value is the share of re-splits at least as extreme as the observed gap.\nA fixed seed keeps the answer reproducible for the same inputs.\n\"\"\"\nimport numpy as np\n\n_ALPHA = 0.05        # significance level: a gap this unlikely by chance is \"real\"\n_RESAMPLES = 10000   # number of random re-splits\n_SEED = 0\n\n\ndef same(xs, ys) -> bool:\n    \"\"\"Return True if the two samples are not really different (the gap is noise).\n\n    xs, ys: lists of numbers (e.g. run times). Returns False only when the\n    difference in means is statistically significant at the 5% level.\n    If either sample is empty there is nothing to show a difference, so True.\n    \"\"\"\n    x = np.asarray(list(xs), dtype=float).ravel()\n    y = np.asarray(list(ys), dtype=float).ravel()\n    if x.size == 0 or y.size == 0:\n        return True\n\n    observed = abs(float(x.mean()) - float(y.mean()))\n    if observed == 0.0:\n        return True\n\n    pooled = np.concatenate([x, y])\n    n = x.size\n    rng = np.random.default_rng(_SEED)\n\n    count = 0\n    for _ in range(_RESAMPLES):\n        perm = rng.permutation(pooled)\n        gap = abs(float(perm[:n].mean()) - float(perm[n:].mean()))\n        if gap >= observed - 1e-12:\n            count += 1\n\n    p_value = (count + 1) / (_RESAMPLES + 1)\n    return bool(p_value >= _ALPHA)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "fef8764d-a468-4ae1-8ab9-6c5d50b94e99",
+ "total_cost_usd": 0.00120265,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 3610,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 1502,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 3610,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 1502,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 3610,
+   "webSearchRequests": 0,
+   "costUSD": 0.00120265,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "4843e31b-f7c9-4ac8-a49b-52c864eafd9a"
+}
