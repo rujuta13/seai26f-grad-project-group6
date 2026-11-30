@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 1781,
+ "duration_api_ms": 1757,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step23.py: certify whether two groups of customer measurements really differ.\n\nAnswers the client's two questions: whether the last campaign really lifted\npurchases, and whether families with teenagers really shop differently. Both\nreduce to comparing two samples of purchase counts or amounts. The test is\nstep3's two-sided permutation test on the difference of means, reused through\nstep13 unchanged. This module only fixes the public signature.\n\"\"\"\nfrom step13 import same as _step13_same\n\n\ndef same(xs, ys) -> bool:\n    \"\"\"Return True if the two samples are not really different (the gap is noise).\n\n    xs, ys: lists of numbers (e.g. run times). Returns False only when the\n    difference in means is statistically significant at the 5% level.\n    If either sample is empty there is nothing to show a difference, so True.\n    \"\"\"\n    return _step13_same(xs, ys)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "5033da61-e0c2-44b0-a176-cf2612e3a6c3",
+ "total_cost_usd": 0.002880775,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 21483,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 390,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 21483,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 390,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 21483,
+   "webSearchRequests": 0,
+   "costUSD": 0.002880775,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "039fe9e1-a9c5-41e3-828b-ec5bc9fde3a0"
+}
