@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 1977,
+ "duration_api_ms": 1953,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step24.py: flow monitoring for new customer sign-ups.\n\nstream(): keep a sign-up only if no training customer or earlier-streamed\nsign-up dominates it on the goals, so the kept rows are the ones worth a\nwelcome offer.\n\ndrift(): warn at the first block of recent sign-ups whose inputs or goals no\nlonger match the training file.\n\nBoth delegate to step4, which only looks at train_csv and the rows already seen.\n\"\"\"\n\nimport step4\n\n\ndef stream(train_csv, rows) -> list[bool]:\n    \"\"\"Return one keep (True) or drop (False) decision per row, in order.\n\n    Each decision uses only train_csv and the rows before it in `rows`.\n    A row is kept if no earlier-known customer dominates it on every goal.\n    Rows with a missing or non-numeric goal value are dropped.\n    \"\"\"\n    return step4.stream(train_csv, list(rows))\n\n\ndef drift(train_csv, rows) -> int | None:\n    \"\"\"Return the index into `rows` where new sign-ups first stop matching train_csv, or None.\n\n    The check runs in blocks of recent rows. A block is flagged when most of its\n    rows lie far from every training row, or when its goal values differ\n    significantly from the training goal values.\n    \"\"\"\n    return step4.drift(train_csv, list(rows))\n```",
+ "stop_reason": "end_turn",
+ "session_id": "2b705e06-3356-46e6-b7b7-9b064c8b13ee",
+ "total_cost_usd": 0.0044364,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 33760,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 432,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 33760,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 432,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 33760,
+   "webSearchRequests": 0,
+   "costUSD": 0.0044364,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "15d4478b-cf90-4a6d-8060-82201396bc5a"
+}
