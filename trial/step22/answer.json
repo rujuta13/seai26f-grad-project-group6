@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 2688,
+ "duration_api_ms": 2675,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step22.py: guess web and store purchases, and campaign response, for a new customer.\n\nThe client asks:\n- \"Guess how much a new customer will buy online versus in store.\"\n- \"Guess whether this customer will answer our next campaign.\"\n\nguess() delegates to step12.guess, which uses the step2 forest models. Each goal\ngets a point estimate and a low..high range taken from out-of-bag residuals.\nGoal columns in `row`, if any, are ignored.\n\"\"\"\n\nimport step12\n\n\ndef guess(train_csv, row) -> dict[str, tuple[float, float, float]]:\n    \"\"\"Return {goal: (estimate, low, high)} for every goal of the training file.\n\n    `row` is a dict of input column values with the goal columns removed.\n    low..high is the range the true value is expected to fall in.\n    \"\"\"\n    return step12.guess(train_csv, dict(row))\n```",
+ "stop_reason": "end_turn",
+ "session_id": "c0f42016-ab85-4a91-94fd-5858fdcc55e0",
+ "total_cost_usd": 0.004380024999999999,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 33037,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 500,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 33037,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 500,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 33037,
+   "webSearchRequests": 0,
+   "costUSD": 0.004380024999999999,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "b08ec4b4-9ffa-4463-9770-c48fc60d096c"
+}
