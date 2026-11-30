@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 14977,
+ "duration_api_ms": 14946,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step2.py: guess the performance and CPU cost of a flag set before benchmarking.\n\nMethod: k-nearest-neighbour regression on the flag columns. The estimate is the\nmean goal value of the k closest training rows. The interval is the estimate\nplus or minus the 80th percentile of leave-one-out absolute residuals, measured\nper goal on the training data. Fitted state is cached per training file.\n\"\"\"\nimport functools\n\nimport numpy as np\nfrom sklearn.neighbors import NearestNeighbors\n\nfrom step1 import _load, _input_matrix\n\n_K = 10          # neighbours used for the estimate\n_LEVEL = 0.8     # nominal coverage of the low..high range\n\n\ndef _goal_names(max_cols, min_cols):\n    return list(max_cols) + list(min_cols)\n\n\n@functools.lru_cache(maxsize=8)\ndef _fit(train_csv):\n    \"\"\"Fit the neighbour model and calibrate interval widths once per file.\"\"\"\n    rows, input_cols, max_cols, min_cols = _load(train_csv)\n    goals = _goal_names(max_cols, min_cols)\n    X = _input_matrix(rows, input_cols)\n    Y = np.array([[float(r[g]) for g in goals] for r in rows], dtype=float)\n    n = X.shape[0]\n\n    if n == 0:\n        return input_cols, goals, X, Y, None, None, 0\n\n    if n < 3:\n        # Too little data for neighbours: use the training mean and range.\n        return input_cols, goals, X, Y, None, np.zeros(len(goals)), 0\n\n    k = min(_K, n - 1)\n    nn = NearestNeighbors(n_neighbors=k)\n    nn.fit(X)\n\n    # Leave-one-out residuals on the training rows, used to size the interval.\n    _, idx = nn.kneighbors(X, n_neighbors=min(k + 1, n))\n    preds = np.empty_like(Y)\n    for i in range(n):\n        keep = [int(j) for j in idx[i] if int(j) != i][:k]\n        preds[i] = Y[keep].mean(axis=0)\n    resid = np.abs(Y - preds)\n    half_width = np.quantile(resid, _LEVEL, axis=0)\n\n    return input_cols, goals, X, Y, nn, half_width, k\n\n\ndef guess(train_csv, row) -> dict[str, tuple[float, float, float]]:\n    \"\"\"Estimate every goal for a flag set given as a row of input columns.\n\n    `row` has its goal columns removed. Returns {goal: (estimate, low, high)}\n    where low..high is the range the true value is fairly sure to fall in.\n    \"\"\"\n    input_cols, goals, X, Y, nn, half_width, k = _fit(train_csv)\n\n    if Y.shape[0] == 0:\n        return {g: (0.0, float(\"-inf\"), float(\"inf\")) for g in goals}\n\n    if nn is None:\n        # Fallback for tiny training sets: mean and full observed range.\n        est = Y.mean(axis=0)\n        lo = Y.min(axis=0)\n        hi = Y.max(axis=0)\n        return {\n            g: (float(est[j]), float(lo[j]), float(hi[j]))\n            for j, g in enumerate(goals)\n        }\n\n    x = np.array(\n        [[float(row.get(c, 0.0)) for c in input_cols]], dtype=float\n    )\n    _, idx = nn.kneighbors(x, n_neighbors=k)\n    est = Y[idx[0]].mean(axis=0)\n\n    low = est - half_width\n    high = est + half_width\n    low = np.minimum(low, est)\n    high = np.maximum(high, est)\n\n    return {\n        g: (float(est[j]), float(low[j]), float(high[j]))\n        for j, g in enumerate(goals)\n    }\n```",
+ "stop_reason": "end_turn",
+ "session_id": "63186650-e18d-4c58-a07d-407f6a2da392",
+ "total_cost_usd": 0.00197365,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 2338,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 3362,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 2338,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 3362,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 2338,
+   "webSearchRequests": 0,
+   "costUSD": 0.00197365,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "6867d8bb-4476-48b1-b4e5-f77c196e687f"
+}
