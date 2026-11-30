@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 41513,
+ "duration_api_ms": 41500,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step4.py: streaming keep/drop decisions and drift warnings for nightly results.\"\"\"\n\nimport csv\nimport math\n\nimport numpy as np\n\nimport step3\n\n\n_W = 20          # block size for drift checks\n_Q = 0.95        # quantile of leave-one-out distances used as the flag threshold\n_CACHE = {}\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _state(train_csv):\n    if train_csv in _CACHE:\n        return _CACHE[train_csv]\n\n    with open(train_csv, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n    n = len(raw)\n\n    inputs, goals = [], []  # inputs: (name, j); goals: (name, j, sign)\n    for j, name in enumerate(header):\n        if name.endswith(\"+\"):\n            goals.append((name, j, -1.0))   # maximise -> negate\n        elif name.endswith(\"-\"):\n            goals.append((name, j, 1.0))    # minimise\n        elif name.endswith(\"X\"):\n            continue\n        else:\n            inputs.append((name, j))\n\n    # Input encoding, identical in spirit to step1: numeric if possible, else ordinal codes.\n    k = len(inputs)\n    X = np.zeros((n, k), dtype=float)\n    encoders = []  # (name, codes-dict or None)\n    for c, (name, j) in enumerate(inputs):\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        try:\n            X[:, c] = [float(v) for v in cells]\n            encoders.append((name, None))\n        except ValueError:\n            codes = {}\n            for i, v in enumerate(cells):\n                X[i, c] = codes.setdefault(v, len(codes))\n            encoders.append((name, codes))\n\n    # Standardise inputs with training statistics.\n    if n > 0 and k > 0:\n        mu = X.mean(axis=0)\n        sd = X.std(axis=0)\n    else:\n        mu = np.zeros(k)\n        sd = np.ones(k)\n    sd = np.where(sd > 0, sd, 1.0)\n    Z = (X - mu) / sd\n\n    # Flag threshold: quantile of each training row's nearest-other-row distance.\n    if n >= 2 and k > 0:\n        sq = (Z * Z).sum(axis=1)\n        D2 = np.maximum(sq[:, None] + sq[None, :] - 2.0 * (Z @ Z.T), 0.0)\n        D = np.sqrt(D2)\n        np.fill_diagonal(D, np.inf)\n        loo = D.min(axis=1)\n        thr = float(np.quantile(loo, _Q))\n    elif n >= 2:\n        thr = 0.0  # no inputs: every row matches every other row\n    else:\n        thr = math.inf\n    thr = max(thr, 1e-9)\n\n    # Goal data.\n    gv = {}\n    gmin_rows = []\n    gcols = []\n    for name, j, sign in goals:\n        vals = np.array(\n            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float\n        )\n        gv[name] = vals[np.isfinite(vals)]\n        gcols.append(sign * vals)\n    if goals and n:\n        G = np.column_stack(gcols)\n        G = G[np.all(np.isfinite(G), axis=1)]\n    else:\n        G = np.zeros((0, len(goals)))\n\n    state = {\n        \"inputs\": encoders,\n        \"mu\": mu,\n        \"sd\": sd,\n        \"Z\": Z,\n        \"thr\": thr,\n        \"n\": n,\n        \"goals\": goals,\n        \"gv\": gv,\n        \"ref\": G,  # sign-adjusted (smaller is better) training goal vectors\n    }\n    _CACHE[train_csv] = state\n    return state\n\n\ndef _encode_row(row, encoders):\n    x = np.zeros(len(encoders), dtype=float)\n    for c, (name, codes) in enumerate(encoders):\n        value = row.get(name)\n        if codes is None:\n            v = _num(value)\n            x[c] = 0.0 if math.isnan(v) else v\n        else:\n            x[c] = codes.get(\"\" if value is None else str(value), -1.0)\n    return x\n\n\ndef _block_drifted(state, flags, goal_vals):\n    if flags and np.mean(flags) > 0.5:\n        return True\n    for name, _, _ in state[\"goals\"]:\n        vals = np.asarray(goal_vals[name], dtype=float)\n        train_vals = state[\"gv\"][name]\n        if vals.size >= 5 and train_vals.size >= 5:\n            if not step3.same(vals, train_vals):\n                return True\n    return False\n\n\ndef stream(train_csv, rows) -> list[bool]:\n    \"\"\"Keep a row if no earlier-known row (training or previously streamed) dominates it.\"\"\"\n    state = _state(train_csv)\n    goals = state[\"goals\"]\n    m = len(goals)\n    ref = state[\"ref\"].copy()\n    out = []\n    for row in rows:\n        if m == 0:\n            out.append(False)\n            continue\n        g = np.array([sign * _num(row.get(name)) for name, _, sign in goals], dtype=float)\n        if not np.all(np.isfinite(g)):\n            out.append(False)\n            continue\n        if ref.shape[0] == 0:\n            keep = True\n        else:\n            dominated = np.any(np.all(ref <= g, axis=1) & np.any(ref < g, axis=1))\n            keep = not bool(dominated)\n        out.append(bool(keep))\n        ref = np.vstack([ref, g[None, :]])\n    return out\n\n\ndef drift(train_csv, rows) -> int | None:\n    \"\"\"Warn at the first block of recent rows whose inputs or goals no longer match training.\"\"\"\n    state = _state(train_csv)\n    n = state[\"n\"]\n    if n == 0:\n        return None\n\n    Z, mu, sd, thr = state[\"Z\"], state[\"mu\"], state[\"sd\"], state[\"thr\"]\n    goals = state[\"goals\"]\n    flags = []\n    goal_vals = {name: [] for name, _, _ in goals}\n\n    for i, row in enumerate(rows):\n        x = _encode_row(row, state[\"inputs\"])\n        z = (x - mu) / sd\n        if Z.shape[1] == 0:\n            d = 0.0\n        else:\n            d = float(np.sqrt(((Z - z) ** 2).sum(axis=1)).min())\n        flags.append(d > thr)\n\n        for name, _, _ in goals:\n            v = _num(row.get(name))\n            if math.isfinite(v):\n                goal_vals[name].append(v)\n\n        if len(flags) == _W:\n            if _block_drifted(state, flags, goal_vals):\n                return i\n            flags = []\n            goal_vals = {name: [] for name, _, _ in goals}\n\n    if len(flags) >= max(5, _W // 2):\n        if _block_drifted(state, flags, goal_vals):\n            return len(rows) - 1\n    return None\n```",
+ "stop_reason": "end_turn",
+ "session_id": "8ba8fedb-a69f-4011-a493-7283b231aac3",
+ "total_cost_usd": 0.005225775,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 5507,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 9074,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 5507,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 9074,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 5507,
+   "webSearchRequests": 0,
+   "costUSD": 0.005225775,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "3428da18-b016-4119-9ce0-f80c68ba6cbf"
+}
