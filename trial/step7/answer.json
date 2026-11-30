@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 45011,
+ "duration_api_ms": 44991,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step7.py: pick a good flag set while benchmarking at most `budget` builds.\n\nInputs are known for every row of the blind file, but goal values are not.\nGoals are measured one row at a time through `label`. The search does three\nthings:\n\n1. Benchmarks a spread of rows chosen by farthest-point sampling over the\n   standardised flags, so the first measurements cover the space.\n2. Fits a random forest on the measured rows, predicting the normalised goals\n   for every unmeasured row. The next row is the one with the best\n   lower-confidence bound on the normalised goal sum, so it balances\n   exploiting promising flags and exploring uncertain ones.\n3. Returns the measured row with the smallest normalised goal sum. Its\n   minimiser is always Pareto-optimal, and for one goal it is simply the best\n   measured value.\n\nIf `goal` names one goal, only that goal is optimised.\n\"\"\"\n\nimport csv\nimport math\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\n\n_SEED = 0\n_TREES = 100\n_KAPPA = 1.0  # exploration weight in the lower-confidence bound\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _read_blind(blind_csv):\n    \"\"\"Return (raw rows, encoded input matrix, goal names, goal signs).\n\n    Goal signs are -1 for '+' (maximise) and +1 for '-' (minimise), so that\n    smaller is always better after multiplying by the sign.\n    \"\"\"\n    with open(blind_csv, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n\n    input_idx = []\n    goal_idx, goal_names, goal_sign = [], [], []\n    for j, name in enumerate(header):\n        if name.endswith(\"+\"):\n            goal_idx.append(j)\n            goal_names.append(name)\n            goal_sign.append(-1.0)\n        elif name.endswith(\"-\"):\n            goal_idx.append(j)\n            goal_names.append(name)\n            goal_sign.append(1.0)\n        elif name.endswith(\"X\"):\n            continue\n        else:\n            input_idx.append(j)\n\n    n = len(raw)\n    X = np.zeros((n, len(input_idx)), dtype=float)\n    for c, j in enumerate(input_idx):\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        try:\n            X[:, c] = [float(v) for v in cells]\n        except ValueError:\n            codes = {}\n            for i, v in enumerate(cells):\n                X[i, c] = codes.setdefault(v, len(codes))\n    return raw, X, goal_names, np.array(goal_sign, dtype=float)\n\n\ndef _targets(goal_names, goal):\n    \"\"\"Indices of the goal columns to optimise.\"\"\"\n    if goal is None:\n        return list(range(len(goal_names)))\n    for cand in (goal, goal + \"+\", goal + \"-\"):\n        if cand in goal_names:\n            return [goal_names.index(cand)]\n    raise ValueError(f\"unknown goal {goal!r}; goal columns are {goal_names}\")\n\n\ndef _farthest(Z, labeled_idx, unl):\n    \"\"\"Unmeasured row farthest from every measured row.\"\"\"\n    D = np.linalg.norm(\n        Z[unl][:, None, :] - Z[labeled_idx][None, :, :], axis=2\n    ).min(axis=1)\n    return int(unl[int(np.argmax(D))])\n\n\ndef _model_pick(Z, labeled, unl):\n    \"\"\"Unmeasured row with the best lower-confidence bound, or None if no model is usable.\"\"\"\n    good = sorted(i for i, v in labeled.items() if np.all(np.isfinite(v)))\n    if len(good) < 3:\n        return None\n\n    Y = np.array([labeled[i] for i in good], dtype=float)\n    m = Y.shape[1]\n    lo = Y.min(axis=0)\n    span = np.where(Y.max(axis=0) - lo > 0, Y.max(axis=0) - lo, 1.0)\n    Yn = (Y - lo) / span  # normalised goals, roughly in [0, 1]\n\n    rf = RandomForestRegressor(n_estimators=_TREES, random_state=_SEED, n_jobs=1)\n    rf.fit(Z[good], Yn.ravel() if m == 1 else Yn)\n\n    Zu = Z[unl]\n    preds = np.stack(\n        [e.predict(Zu).reshape(len(unl), m) for e in rf.estimators_]\n    )  # shape (trees, candidates, goals)\n    mean = preds.mean(axis=0)\n    std = preds.std(axis=0)\n    acq = mean.sum(axis=1) - _KAPPA * np.sqrt((std ** 2).sum(axis=1))\n    return int(unl[int(np.argmin(acq))])\n\n\ndef _best_measured(labeled):\n    \"\"\"Measured row with the smallest normalised goal sum (missing goals count as worst).\"\"\"\n    idx = sorted(labeled)\n    Y = np.array([labeled[i] for i in idx], dtype=float)\n    score = np.zeros(len(idx))\n    for k in range(Y.shape[1]):\n        col = Y[:, k]\n        f = np.isfinite(col)\n        if not f.any():\n            score += np.inf\n            continue\n        lo, hi = col[f].min(), col[f].max()\n        span = hi - lo if hi - lo > 0 else 1.0\n        s = np.full(len(idx), np.inf)\n        s[f] = (col[f] - lo) / span\n        score += s\n    return idx[int(np.argmin(score))]\n\n\ndef choose(blind_csv, label, budget=30, goal=None) -> int:\n    \"\"\"Return the index of the best flag set found using at most `budget` label() calls.\n\n    blind_csv: MOOT-format csv whose goal cells are all '?'.\n    label(i): returns the goal values of row i as a dict {goal column: value}.\n    budget: maximum number of label() calls.\n    goal: optional single goal column name to optimise alone.\n    \"\"\"\n    raw, X, goal_names, sign = _read_blind(blind_csv)\n    n = len(raw)\n    if n == 0:\n        raise ValueError(\"blind_csv has no data rows\")\n    if not goal_names:\n        raise ValueError(\"blind_csv has no goal columns\")\n    if budget < 1:\n        raise ValueError(\"budget must be at least 1\")\n\n    targets = _targets(goal_names, goal)\n    t_sign = sign[targets]\n    m = len(targets)\n\n    labeled = {}  # row index -> sign-adjusted target goal vector (NaN where missing)\n    calls = 0\n\n    def measure(i):\n        nonlocal calls\n        if calls >= budget:\n            raise RuntimeError(f\"label budget of {budget} exhausted\")\n        calls += 1\n        values = label(i)\n        vec = np.empty(m, dtype=float)\n        for k, t in enumerate(targets):\n            v = _num(values.get(goal_names[t]))\n            vec[k] = t_sign[k] * v if math.isfinite(v) else math.nan\n        labeled[i] = vec\n\n    # With no input columns every row is the same flag set: measure one and stop.\n    if X.shape[1] == 0:\n        measure(0)\n        return 0\n\n    mu = X.mean(axis=0)\n    sd = X.std(axis=0)\n    sd = np.where(sd > 0, sd, 1.0)\n    Z = (X - mu) / sd\n\n    target_n = min(budget, n)\n    n_init = min(target_n, max(3, target_n // 3))\n\n    # Initial design: farthest-point sampling from a seeded random start.\n    rng = np.random.default_rng(_SEED)\n    cur = int(rng.integers(n))\n    chosen = []\n    dist = np.full(n, np.inf)\n    while True:\n        chosen.append(cur)\n        dist = np.minimum(dist, np.linalg.norm(Z - Z[cur], axis=1))\n        if len(chosen) >= n_init:\n            break\n        d = dist.copy()\n        d[chosen] = -np.inf\n        cur = int(np.argmax(d))\n    for i in chosen:\n        measure(i)\n\n    # Adaptive phase: model-guided choice, falling back to diversity.\n    while len(labeled) < target_n:\n        unl = np.array([i for i in range(n) if i not in labeled], dtype=int)\n        pick = _model_pick(Z, labeled, unl)\n        if pick is None or pick in labeled:\n            pick = _farthest(Z, sorted(labeled), unl)\n        measure(pick)\n\n    return _best_measured(labeled)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "54165b46-97d8-42f0-bf7a-fba4014c814f",
+ "total_cost_usd": 0.006773400000000001,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 10688,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 10874,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 10688,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 10874,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 10688,
+   "webSearchRequests": 0,
+   "costUSD": 0.006773400000000001,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "80414889-aae0-4157-a9a3-6298b5012a5b"
+}
