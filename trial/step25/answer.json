@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 3635,
+ "duration_api_ms": 3600,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step25.py: blame analysis for the two retail client questions.\n\nThe client asks:\n- \"Why do some customers never respond to campaigns?\"\n- \"What do the customers who complain have in common?\"\n\nBoth questions are about the goals RESPONSE+ and COMPLAIN-, which step1\nalready sign-adjusts so that smaller is worse. blame() reuses step15.blame,\nwhich scores each goal on its own and adds up the per-goal blame for each\ninput column. Columns that go with non-responders or complainers therefore\nrank high.\n\"\"\"\n\nimport step15\n\n\ndef blame(train_csv) -> list[str]:\n    \"\"\"Input column names, most to blame for bad rows (bad on the goals) first.\n\n    A row is bad on a goal when it sits in the worst quartile of that goal.\n    Ties keep file order.\n    \"\"\"\n    return step15.blame(train_csv)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "ad7ae1e4-e2ea-4b52-a525-4ca2cb39ae61",
+ "total_cost_usd": 0.004582275,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 34075,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 645,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 34075,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 645,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 34075,
+   "webSearchRequests": 0,
+   "costUSD": 0.004582275,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "70a2e7d1-7bdb-4a92-ae15-9183b83e138b"
+}
