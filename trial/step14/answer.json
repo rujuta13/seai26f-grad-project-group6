@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 7078,
+ "duration_api_ms": 7051,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step14.py: flow-mode keep/discard decisions and drift warning for arriving scouting reports.\n\nstream: each arriving row is kept when no training row or earlier arrived row\ndominates it on the goals (the Pareto test from step1), so the kept rows are\nthe ones worth following up.\n\ndrift: each arriving row is checked against the 80% interval step2 predicts\nfrom its flags. The first row where the running miss count is significantly\nabove the training miss rate triggers the warning, using the binomial test\nfrom step4.\n\nBoth behaviours are already implemented in step4, so this module reuses that\ncode and only fixes the signatures the client asked for.\n\"\"\"\nimport step4\n\n\ndef stream(train_csv, rows) -> list[bool]:\n    \"\"\"Keep (True) or discard (False) each arriving row, in arrival order.\n\n    Uses only train_csv and the rows that arrived before each row. A row is\n    kept when no training row or earlier arrived row dominates it (at least as\n    good on every goal and strictly better on one).\n    \"\"\"\n    return step4.stream(train_csv, list(rows))\n\n\ndef drift(train_csv, rows) -> int | None:\n    \"\"\"Index into `rows` of the first row at which new rows stop looking like train_csv.\n\n    Returns None if no drift is detected.\n    \"\"\"\n    return step4.drift(train_csv, list(rows))\n```",
+ "stop_reason": "end_turn",
+ "session_id": "be06dd50-caf1-456c-bb7d-3df5a8ed1e7b",
+ "total_cost_usd": 0.002882525,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 17053,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 1501,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 17053,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 1501,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 17053,
+   "webSearchRequests": 0,
+   "costUSD": 0.002882525,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "ea40b494-ac26-4af8-a7b2-dd6f787d48fb"
+}
