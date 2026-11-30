@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 15213,
+ "duration_api_ms": 15199,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step1.py: flag-family clustering and best-row selection for the MOOT-format CSV.\"\"\"\n\nimport csv\n\nimport numpy as np\nfrom sklearn.cluster import KMeans\nfrom sklearn.metrics import silhouette_score\n\n\ndef _load(path):\n    \"\"\"Return (input_names, input_matrix_cols, goal_names, goal_matrix, n_rows).\n\n    Input columns are numeric where possible; non-numeric inputs are ordinal-encoded.\n    Goals are returned sign-adjusted so that smaller is always better.\n    \"\"\"\n    with open(path, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n\n    input_idx, goal_idx, goal_sign, goal_names = [], [], [], []\n    input_names = []\n    for j, name in enumerate(header):\n        if name.endswith(\"+\"):\n            goal_idx.append(j)\n            goal_sign.append(-1.0)  # maximise -> negate so smaller is better\n            goal_names.append(name)\n        elif name.endswith(\"-\"):\n            goal_idx.append(j)\n            goal_sign.append(1.0)   # minimise\n            goal_names.append(name)\n        elif name.endswith(\"X\"):\n            continue                # ignored column\n        else:\n            input_idx.append(j)\n            input_names.append(name)\n\n    n = len(raw)\n\n    # Inputs: float where possible, otherwise ordinal-encode the column.\n    X = np.zeros((n, len(input_idx)), dtype=float)\n    for c, j in enumerate(input_idx):\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        try:\n            X[:, c] = [float(v) for v in cells]\n        except ValueError:\n            codes = {}\n            for i, v in enumerate(cells):\n                X[i, c] = codes.setdefault(v, len(codes))\n\n    # Goals: numeric, sign-adjusted to minimisation.\n    G = np.zeros((n, len(goal_idx)), dtype=float)\n    for c, (j, s) in enumerate(zip(goal_idx, goal_sign)):\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        G[:, c] = [float(v) * s for v in cells]\n\n    return input_names, X, goal_names, G, n\n\n\ndef families(train_csv) -> list[int]:\n    \"\"\"Return one family (cluster) label per data row of train_csv, in file order.\n\n    Clusters the input (flag) columns with k-means; k in 2..8 is chosen by\n    silhouette score. Falls back to a single family when clustering is not\n    meaningful.\n    \"\"\"\n    _, X, _, _, n = _load(train_csv)\n    if n == 0:\n        return []\n\n    unique_rows = np.unique(X, axis=0)\n    n_unique = unique_rows.shape[0]\n    if n_unique < 2:\n        return [0] * n\n\n    best_labels, best_score = None, -np.inf\n    for k in range(2, min(8, n_unique) + 1):\n        km = KMeans(n_clusters=k, n_init=10, random_state=0)\n        labels = km.fit_predict(X)\n        if len(set(labels.tolist())) < 2:\n            continue\n        score = silhouette_score(X, labels)\n        if score > best_score:\n            best_score, best_labels = score, labels\n\n    if best_labels is None:\n        return [0] * n\n    return [int(l) for l in best_labels]\n\n\ndef best(train_csv) -> list[int]:\n    \"\"\"Return row indices of the unusually good rows (best on all goals together).\n\n    Rows are kept only if they are Pareto-optimal over all goals (no other row is\n    at least as good on every goal and strictly better on one). If the front holds\n    more than 5% of rows, the most balanced members (smallest normalised goal sum)\n    are kept.\n    \"\"\"\n    _, _, _, G, n = _load(train_csv)\n    cap = int(0.05 * n)\n    if n == 0 or G.shape[1] == 0 or cap == 0:\n        return []\n\n    # Pareto front (minimisation on all columns of G).\n    on_front = np.ones(n, dtype=bool)\n    for i in range(n):\n        dominated = np.all(G <= G[i], axis=1) & np.any(G < G[i], axis=1)\n        if dominated.any():\n            on_front[i] = False\n    front = np.flatnonzero(on_front)\n\n    if len(front) > cap:\n        F = G[front]\n        lo, hi = F.min(axis=0), F.max(axis=0)\n        rng = np.where(hi - lo > 0, hi - lo, 1.0)\n        score = ((F - lo) / rng).sum(axis=1)\n        order = np.argsort(score, kind=\"stable\")\n        front = front[order[:cap]]\n\n    return sorted(int(i) for i in front)\n```",
+ "stop_reason": "end_turn",
+ "session_id": "7fba8160-188f-474e-8cfa-b0a33e4d1c68",
+ "total_cost_usd": 0.00181665,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 822,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 3427,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 822,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 3427,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 822,
+   "webSearchRequests": 0,
+   "costUSD": 0.00181665,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "958bd879-bd47-4e08-9b32-5799932b70ce"
+}
