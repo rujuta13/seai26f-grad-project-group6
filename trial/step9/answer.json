@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 32652,
+ "duration_api_ms": 32639,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step9.py: flag suspicious benchmark rows and unusual flag sets.\n\n`odd(train_csv, rows)` gives each row a suspicion score. Higher means more\nlikely a glitch, a typo, or unlike anything in the training file. The score\nhas two parts, added together:\n\n1. Input novelty. The distance from the row's flags to its nearest training\n   row, scaled by the 95th percentile of each training row's distance to its\n   nearest other training row. Numeric flags are standardised with training\n   statistics. Categorical flags count one unit per mismatch, and a value never\n   seen in training always mismatches. A missing numeric flag adds a fixed\n   penalty.\n2. Goal outlierness. For each goal, the robust z-score of the row's value\n   against the training median and MAD (falling back to the standard deviation\n   when the MAD is zero). The largest z over all goals is divided by 3, so\n   that a typical 3-sigma outlier adds about 1. A missing or non-numeric goal\n   counts as an extreme outlier.\n\nThe scores are heuristics, not probabilities. They rank rows; they do not\nprove a row is wrong.\n\"\"\"\n\nimport csv\nimport math\n\nimport numpy as np\n\n\n_EPS = 1e-12\n_CAP = 1e6          # ceiling for any single distance or z-score\n_MISSING_D2 = 16.0  # squared-distance penalty for a missing numeric flag\n_BAD_Z = 1e3        # z-score assigned to a missing or non-numeric goal\n_SAME_Z = 10.0      # z-score when a constant training goal is exceeded\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _read(path):\n    with open(path, newline=\"\") as f:\n        reader = csv.reader(f)\n        header = next(reader)\n        raw = [r for r in reader if any(c.strip() for c in r)]\n    return header, raw\n\n\ndef _schema(header):\n    inputs, goals = [], []\n    for j, name in enumerate(header):\n        if name.endswith(\"+\") or name.endswith(\"-\"):\n            goals.append((name, j))\n        elif name.endswith(\"X\"):\n            continue\n        else:\n            inputs.append((name, j))\n    return inputs, goals\n\n\ndef _goal_scale(vals):\n    \"\"\"Median and robust scale (MAD, else std, else 0) of finite training goal values.\"\"\"\n    med = float(np.median(vals))\n    mad = float(np.median(np.abs(vals - med))) * 1.4826\n    if mad > _EPS:\n        return med, mad\n    sd = float(vals.std())\n    return med, (sd if sd > _EPS else 0.0)\n\n\ndef _goal_z(v, med, s):\n    if not math.isfinite(v):\n        return _BAD_Z\n    if s > 0:\n        return min(abs(v - med) / s, _CAP)\n    return 0.0 if abs(v - med) <= 1e-12 * max(1.0, abs(med)) else _SAME_Z\n\n\ndef odd(train_csv, rows) -> list[float]:\n    \"\"\"One suspicion score per row in `rows` (goals included); higher is odder.\"\"\"\n    rows = list(rows)\n    if not rows:\n        return []\n\n    header, raw = _read(train_csv)\n    n = len(raw)\n    if n == 0:\n        # No reference data: nothing can be judged unlike it.\n        return [0.0] * len(rows)\n\n    inputs, goals = _schema(header)\n    m = len(rows)\n\n    # Input encoding: numeric if every training cell is a finite float,\n    # otherwise categorical with codes learned from training.\n    num_cols = []   # (name, mu, sd, train_z)\n    cat_cols = []   # (name, codes, train_codes)\n    for name, j in inputs:\n        cells = [r[j] if j < len(r) else \"\" for r in raw]\n        try:\n            vals = np.array([float(v) for v in cells], dtype=float)\n            if not np.all(np.isfinite(vals)):\n                raise ValueError\n        except ValueError:\n            codes = {}\n            tc = np.array([codes.setdefault(v, len(codes)) for v in cells], dtype=float)\n            cat_cols.append((name, codes, tc))\n            continue\n        mu = float(vals.mean())\n        sd = float(vals.std())\n        sd = sd if sd > _EPS else 1.0\n        num_cols.append((name, mu, sd, (vals - mu) / sd))\n\n    # Distances from each query row to each training row (squared, summed over flags).\n    D2q = np.zeros((m, n))\n    for name, mu, sd, tz in num_cols:\n        v = np.array([_num(row.get(name)) for row in rows], dtype=float)\n        miss = ~np.isfinite(v)\n        zq = np.where(miss, 0.0, (np.where(miss, mu, v) - mu) / sd)\n        D2q += (zq[:, None] - tz[None, :]) ** 2\n        D2q[miss, :] += _MISSING_D2\n    for name, codes, tc in cat_cols:\n        qc = np.array(\n            [codes.get(\"\" if row.get(name) is None else str(row.get(name)), -1.0)\n             for row in rows],\n            dtype=float,\n        )\n        D2q += (qc[:, None] != tc[None, :]).astype(float)\n\n    d_query = np.sqrt(D2q.min(axis=1)) if (num_cols or cat_cols) else np.zeros(m)\n\n    # Reference scale: 95th percentile of each training row's nearest-other-row distance.\n    if n >= 2 and (num_cols or cat_cols):\n        D2t = np.zeros((n, n))\n        for _, _, _, tz in num_cols:\n            D2t += (tz[:, None] - tz[None, :]) ** 2\n        for _, _, tc in cat_cols:\n            D2t += (tc[:, None] != tc[None, :]).astype(float)\n        np.fill_diagonal(D2t, np.inf)\n        loo = np.sqrt(D2t.min(axis=1))\n        scale = float(np.quantile(loo, 0.95))\n    else:\n        scale = 1.0\n    scale = max(scale, _EPS)\n\n    novelty = np.where(d_query <= _EPS, 0.0, np.minimum(d_query / scale, _CAP))\n\n    # Goal outlierness: worst robust z over all goals.\n    goal_z = np.zeros(m)\n    for name, j in goals:\n        train_vals = np.array(\n            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float\n        )\n        train_vals = train_vals[np.isfinite(train_vals)]\n        if train_vals.size == 0:\n            continue\n        med, s = _goal_scale(train_vals)\n        for i, row in enumerate(rows):\n            z = _goal_z(_num(row.get(name)), med, s)\n            if z > goal_z[i]:\n                goal_z[i] = z\n\n    score = novelty + goal_z / 3.0\n    score = np.where(np.isfinite(score), score, _CAP)\n    return [float(s) for s in score]\n```",
+ "stop_reason": "end_turn",
+ "session_id": "7be683ce-1765-4e8c-806b-388419ce98ba",
+ "total_cost_usd": 0.0055524,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 15780,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 7159,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 15780,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 7159,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 15780,
+   "webSearchRequests": 0,
+   "costUSD": 0.0055524,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "bc0fb355-a59a-43e2-be91-b926fcd8127f"
+}
