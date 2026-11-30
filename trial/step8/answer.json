@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 51125,
+ "duration_api_ms": 51114,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step8.py: smallest set of flag changes that turns a slow build into a fast one.\n\nThe search works on the step2 forest models, so no candidate is benchmarked.\nA flag set counts as good when its predicted goals beat the training median on\nevery goal. The search tries 1 changed flag, then 2, and so on up to\n`_MAX_CHANGES`. At the first size that yields a good candidate it returns the\none with the smallest normalised predicted goal sum. Flags named in `frozen`\nare never changed. If no candidate is good, it returns the candidate that beats\nthe median on the most goals, using the fewest changes to break ties.\n\"\"\"\n\nimport csv\nimport itertools\nimport math\n\nimport numpy as np\n\nimport step1\nimport step2\n\n\n_MAX_CHANGES = 4        # largest number of flags changed at once\n_MAX_PER = 50_000       # largest candidate batch for one column combination\n_MAX_TOTAL = 300_000    # cap on total candidates scored across the search\n\n\ndef _num(v):\n    try:\n        return float(v)\n    except (TypeError, ValueError):\n        return math.nan\n\n\ndef _read_raw(train_csv):\n    with open(train_csv, newline=\"\") as f:\n        reader = csv.reader(f)\n        next(reader)\n        return [r for r in reader if any(c.strip() for c in r)]\n\n\ndef _predict_min(models, goal_names, signs, X):\n    \"\"\"Predicted goals in minimisation units, shape (rows, goals).\"\"\"\n    cols = []\n    for name, s in zip(goal_names, signs):\n        info = models[name]\n        if info[\"rf\"] is None:\n            cols.append(np.full(X.shape[0], s * info[\"median\"], dtype=float))\n            continue\n        pred = info[\"rf\"].predict(X)\n        est = np.exp(pred) if info[\"log\"] else pred\n        cols.append(s * np.asarray(est, dtype=float))\n    return np.column_stack(cols)\n\n\ndef _apply(row, inputs, options, changes):\n    out = dict(row)\n    for c, i in changes:\n        out[inputs[c][0]] = options[c][int(i)][1]\n    return out\n\n\ndef fix(train_csv, row, frozen=()) -> dict:\n    \"\"\"Return the row's inputs with as few values changed as possible so it becomes good.\n\n    `frozen` names input columns that must not change. The result is a copy of\n    `row` with only the changed values replaced.\n    \"\"\"\n    if isinstance(frozen, str):\n        frozen = (frozen,)\n    frozen_set = set(frozen)\n\n    inputs, encoders, models = step2._fit(train_csv)\n    _, _, goal_names, G, n = step1._load(train_csv)\n    if n == 0 or not goal_names:\n        return dict(row)\n\n    signs = np.array([-1.0 if g.endswith(\"+\") else 1.0 for g in goal_names], dtype=float)\n    med = np.median(G, axis=0)  # sign-adjusted, so smaller is better\n    scale = np.where(np.abs(med) > 0, np.abs(med), 1.0)\n    n_goals = len(goal_names)\n\n    x0 = step2._encode_row(row, inputs, encoders)\n\n    def evaluate(X):\n        P = _predict_min(models, goal_names, signs, X)\n        better = (P < med).sum(axis=1)\n        score = (P / scale).sum(axis=1)\n        return better, score\n\n    # The row may already be good as it stands.\n    b0, _ = evaluate(x0.reshape(1, -1))\n    if int(b0[0]) == n_goals:\n        return dict(row)\n\n    # Candidate values per input column, as (encoded code, output value).\n    raw = _read_raw(train_csv)\n    options = []\n    for c, ((name, j), codes) in enumerate(zip(inputs, encoders)):\n        if name in frozen_set:\n            options.append([])\n            continue\n        if codes is None:\n            vals = set()\n            for r in raw:\n                v = _num(r[j]) if j < len(r) else math.nan\n                if math.isfinite(v):\n                    vals.add(v)\n            opts = [(v, v) for v in sorted(vals) if v != x0[c]]\n        else:\n            opts = [(float(code), text) for text, code in codes.items()\n                    if float(code) != x0[c]]\n        options.append(opts)\n\n    codes_arr = [np.array([o[0] for o in opts], dtype=float) for opts in options]\n    eligible = [c for c in range(len(inputs)) if options[c]]\n    max_k = min(_MAX_CHANGES, len(eligible))\n\n    best_fb = None  # (key, cols, idx_row)\n    evaluated = 0\n    exhausted = False\n\n    for k in range(1, max_k + 1):\n        best_good = None  # (score, cols, idx_row)\n        for cols in itertools.combinations(eligible, k):\n            size = math.prod(len(options[c]) for c in cols)\n            if size == 0 or size > _MAX_PER:\n                continue\n            if evaluated + size > _MAX_TOTAL:\n                exhausted = True\n                break\n\n            idx = np.array(\n                list(itertools.product(*(range(len(options[c])) for c in cols))),\n                dtype=int,\n            )\n            X = np.repeat(x0[None, :], idx.shape[0], axis=0)\n            for t, c in enumerate(cols):\n                X[:, c] = codes_arr[c][idx[:, t]]\n            evaluated += idx.shape[0]\n\n            b, score = evaluate(X)\n\n            good = b == n_goals\n            if good.any():\n                r = int(np.argmin(np.where(good, score, np.inf)))\n                if best_good is None or score[r] < best_good[0]:\n                    best_good = (float(score[r]), cols, idx[r])\n\n            # Fallback ranking: most goals beaten, then fewest changes, then score.\n            order = np.lexsort((score, -b))\n            r = int(order[0])\n            key = (-int(b[r]), k, float(score[r]))\n            if best_fb is None or key < best_fb[0]:\n                best_fb = (key, cols, idx[r])\n\n        if best_good is not None:\n            _, cols, idx_row = best_good\n            return _apply(row, inputs, options, list(zip(cols, idx_row)))\n        if exhausted:\n            break\n\n    if best_fb is None:\n        return dict(row)\n    _, cols, idx_row = best_fb\n    return _apply(row, inputs, options, list(zip(cols, idx_row)))\n```",
+ "stop_reason": "end_turn",
+ "session_id": "e53f9c3d-2984-4a34-9b0a-b5e7a2eaddda",
+ "total_cost_usd": 0.0074564,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 13628,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 11505,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 13628,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 11505,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 13628,
+   "webSearchRequests": 0,
+   "costUSD": 0.0074564,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "aca5e3ad-ae47-43d9-876f-a620e2423df8"
+}
