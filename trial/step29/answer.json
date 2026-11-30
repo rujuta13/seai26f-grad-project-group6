@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 8945,
+ "duration_api_ms": 8911,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step29.py: flag customer records that look wrong, or behave unlike anyone else.\n\nStep9's suspicion score already covers both client questions: unreadable or\nmissing cells, goal values far from what the flags predict, and flag sets unlike\nanything in the training data. This module reuses it and adds one new check.\nStep9 measures unfamiliarity with Euclidean distance over all inputs, so a single\nextreme continuous input such as an impossible AGE or an odd INCOME can be\ndiluted. The extra term scores each continuous input column by its z-score\nagainst the training data and adds only the part beyond a fixed limit.\n\"\"\"\nimport numpy as np\n\nimport step9\nfrom step1 import _load, _input_matrix\nfrom step9 import _to_float\n\n_Z_LIMIT = 4.0  # z-scores up to this are ordinary; only the excess is added\n\n\ndef odd(train_csv, rows) -> list[float]:\n    \"\"\"One suspicion score per row in `rows` (goals included); higher means more likely\n    a glitch, a typo, or unlike anything in train_csv.\"\"\"\n    rows = list(rows)\n    if not rows:\n        return []\n\n    base = step9.odd(train_csv, rows)\n\n    train_rows, input_cols, _, _ = _load(train_csv)\n    if not train_rows or not input_cols:\n        return base\n\n    X = _input_matrix(train_rows, input_cols)\n    mean = X.mean(axis=0)\n    sd = X.std(axis=0)\n    # Binary flags are left to step9; only columns with several distinct values\n    # (ages, incomes, counts, amounts) get the z-score check.\n    continuous = [\n        j for j in range(X.shape[1])\n        if sd[j] > 0 and np.unique(X[:, j]).size > 2\n    ]\n\n    extra = np.zeros(len(rows), dtype=float)\n    for i, r in enumerate(rows):\n        worst = 0.0\n        for j in continuous:\n            v = _to_float(r.get(input_cols[j]))\n            if v is None:\n                continue  # unreadable cells are already penalised by step9\n            worst = max(worst, abs(v - float(mean[j])) / float(sd[j]))\n        extra[i] = max(0.0, worst - _Z_LIMIT)\n\n    return [float(b) + float(e) for b, e in zip(base, extra)]\n```",
+ "stop_reason": "end_turn",
+ "session_id": "0adee587-7751-42e5-a690-78ecc32eb4af",
+ "total_cost_usd": 0.00401865,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 23426,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 2180,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 23426,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 2180,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 23426,
+   "webSearchRequests": 0,
+   "costUSD": 0.00401865,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "3c97bbd4-2c42-4e3c-93ad-d3a0bd3b2ab5"
+}
