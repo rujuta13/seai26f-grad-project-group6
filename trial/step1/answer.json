@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 14903,
+ "duration_api_ms": 14889,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step1.py: flag-family clustering and best-flag-set selection.\n\nNo earlier step modules were available to import from, so the shared CSV\nloading and feature helpers are defined here.\n\"\"\"\nimport csv\nimport math\n\nimport numpy as np\nfrom sklearn.cluster import KMeans\nfrom sklearn.metrics import silhouette_score\n\n\ndef _load(path):\n    \"\"\"Read a MOOT csv and split its columns into inputs and goals.\n\n    Returns (rows, input_cols, max_cols, min_cols). Columns ending in \"X\" are\n    ignored, \"+\" columns are maximised, \"-\" columns are minimised, and every\n    other column is an input.\n    \"\"\"\n    with open(path, newline=\"\") as f:\n        reader = csv.DictReader(f)\n        cols = reader.fieldnames or []\n        rows = [dict(r) for r in reader]\n\n    inputs, max_cols, min_cols = [], [], []\n    for c in cols:\n        if c.endswith(\"X\"):\n            continue\n        if c.endswith(\"+\"):\n            max_cols.append(c)\n        elif c.endswith(\"-\"):\n            min_cols.append(c)\n        else:\n            inputs.append(c)\n    return rows, inputs, max_cols, min_cols\n\n\ndef _input_matrix(rows, input_cols):\n    return np.array([[float(r[c]) for c in input_cols] for r in rows], dtype=float)\n\n\ndef _goal_matrix(rows, max_cols, min_cols):\n    \"\"\"Goals as a matrix where larger is always better (min goals negated).\"\"\"\n    data = []\n    for r in rows:\n        vals = [float(r[c]) for c in max_cols] + [-float(r[c]) for c in min_cols]\n        data.append(vals)\n    return np.array(data, dtype=float)\n\n\ndef families(train_csv) -> list[int]:\n    \"\"\"Cluster the flag combinations into families.\n\n    Uses k-means on the input (flag) columns. The number of clusters is chosen\n    from 3..8 by silhouette score. Returns one label per data row, in file order.\n    \"\"\"\n    rows, input_cols, _, _ = _load(train_csv)\n    X = _input_matrix(rows, input_cols)\n    n = X.shape[0]\n    if n == 0:\n        return []\n\n    best_k, best_labels, best_score = None, None, -math.inf\n    for k in range(3, min(8, n - 1) + 1):\n        km = KMeans(n_clusters=k, n_init=10, random_state=0)\n        labels = km.fit_predict(X)\n        if len(set(labels.tolist())) < 2:\n            continue\n        score = silhouette_score(X, labels)\n        if score > best_score:\n            best_k, best_labels, best_score = k, labels, score\n\n    if best_labels is None:\n        # Too few rows for a meaningful silhouette search: one family.\n        return [0] * n\n    return [int(l) for l in best_labels]\n\n\ndef best(train_csv) -> list[int]:\n    \"\"\"Return indices of the unusually good rows.\n\n    A row is good if no other row is at least as good on every goal and\n    strictly better on at least one (the Pareto front). If the front holds\n    more than 5% of rows, the front is ranked by mean min-max-normalised goal\n    value and cut to the top 5%. Indices are returned best first.\n    \"\"\"\n    rows, _, max_cols, min_cols = _load(train_csv)\n    G = _goal_matrix(rows, max_cols, min_cols)\n    n = G.shape[0]\n    if n == 0 or G.shape[1] == 0:\n        return []\n\n    dominated = np.zeros(n, dtype=bool)\n    for i in range(n):\n        ge = np.all(G >= G[i], axis=1)\n        gt = np.any(G > G[i], axis=1)\n        dominated[i] = np.any(ge & gt)\n    front = np.flatnonzero(~dominated)\n\n    mn = G.min(axis=0)\n    mx = G.max(axis=0)\n    span = np.where(mx > mn, mx - mn, 1.0)\n    score = ((G - mn) / span).mean(axis=1)\n\n    cap = int(math.floor(0.05 * n))\n    if cap <= 0:\n        return []\n    order = front[np.argsort(-score[front], kind=\"stable\")]\n    return [int(i) for i in order[:cap]]\n```",
+ "stop_reason": "end_turn",
+ "session_id": "17f1331c-9913-477f-86a8-8846c9c05cbf",
+ "total_cost_usd": 0.00178904,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 864,
+  "output_tokens": 3560,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 0,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 3560,
+   "cacheReadInputTokens": 864,
+   "cacheCreationInputTokens": 0,
+   "webSearchRequests": 0,
+   "costUSD": 0.00178904,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "5f67b429-050d-4371-be7c-f0b1d59ee39f"
+}
