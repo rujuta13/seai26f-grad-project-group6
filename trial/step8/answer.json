@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 13624,
+ "duration_api_ms": 13597,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step8.py: fix a bad build by changing as few flags as possible.\n\nMethod: a training row counts as good when no other training row dominates it\n(the Pareto front, as in step1). The client's row has no goal values, so the\nfix cannot be checked by predicting goals. Instead, the fix is an observed good\ntraining row. Candidates must match the row on every frozen column. The chosen\ncandidate is the one whose inputs differ from the row in the fewest columns.\nTies go to the candidate with the best mean min-max-normalised goal value, as\nin step1. Only the columns that differ are changed in the returned dict.\n\"\"\"\nimport numpy as np\n\nfrom step1 import _load, _input_matrix, _goal_matrix\n\n\ndef fix(train_csv, row, frozen=()) -> dict:\n    \"\"\"Return the row's inputs with as few values changed as possible so it becomes good.\n\n    `row` is a bad row with its goal columns removed. Columns named in `frozen`\n    are never changed. Raises ValueError if no good training row agrees with\n    the row on all frozen columns.\n    \"\"\"\n    rows, input_cols, max_cols, min_cols = _load(train_csv)\n    if not rows:\n        raise ValueError(\"train_csv has no rows to fix against\")\n    G = _goal_matrix(rows, max_cols, min_cols)\n    if G.shape[1] == 0:\n        raise ValueError(\"train_csv has no goal columns\")\n\n    frozen = set(frozen)\n    n = G.shape[0]\n\n    # Pareto front over the training rows (same dominance test as step1.best).\n    dominated = np.zeros(n, dtype=bool)\n    for i in range(n):\n        ge = np.all(G >= G[i], axis=1)\n        gt = np.any(G > G[i], axis=1)\n        dominated[i] = np.any(ge & gt)\n    on_front = ~dominated\n\n    X = _input_matrix(rows, input_cols)\n    row_vec = np.array([float(row.get(c, 0.0)) for c in input_cols], dtype=float)\n\n    # Candidates: good rows that agree with the client's row on every frozen column.\n    ok = on_front.copy()\n    frozen_idx = [j for j, c in enumerate(input_cols) if c in frozen]\n    if frozen_idx:\n        ok &= np.all(X[:, frozen_idx] == row_vec[frozen_idx], axis=1)\n    candidates = np.flatnonzero(ok)\n    if candidates.size == 0:\n        raise ValueError(\n            \"no good training row agrees with the row on the frozen columns\"\n        )\n\n    # Fewest changed inputs first.\n    changed = np.sum(X != row_vec, axis=1)\n    min_changed = changed[candidates].min()\n    tied = candidates[changed[candidates] == min_changed]\n\n    # Break ties by mean normalised goal value (larger is better).\n    mn = G.min(axis=0)\n    mx = G.max(axis=0)\n    span = np.where(mx > mn, mx - mn, 1.0)\n    score = ((G - mn) / span).mean(axis=1)\n    pick = int(tied[int(np.argmax(score[tied]))])\n\n    # Keep the original values where they are unchanged or frozen.\n    result = {}\n    for j, c in enumerate(input_cols):\n        if c in frozen or X[pick, j] == row_vec[j]:\n            result[c] = row.get(c, 0.0)\n        else:\n            result[c] = float(X[pick, j])\n    return result\n```",
+ "stop_reason": "end_turn",
+ "session_id": "591709d5-19e6-4f2f-9190-9026f3d63df4",
+ "total_cost_usd": 0.002845025,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 10041,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 3179,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 10041,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 3179,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 10041,
+   "webSearchRequests": 0,
+   "costUSD": 0.002845025,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "34c4f936-10e0-44bd-8986-2160444aee2b"
+}
