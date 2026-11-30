@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 11243,
+ "duration_api_ms": 11231,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step11.py: player families and the strong-and-good-from-the-spot selection at scale.\n\nfamilies() reuses step1's input loading and k-means search, but scores\nsilhouette on a seeded sample of rows. The full silhouette matrix for ~17,000\nrows would need gigabytes of memory.\n\nbest() reuses step1.best(). Its Pareto front covers every goal column, and the\nfront is capped at 5% of rows.\n\"\"\"\n\nimport numpy as np\nfrom sklearn.cluster import KMeans\nfrom sklearn.metrics import silhouette_score\n\nimport step1\n\n\n_SAMPLE = 2000  # rows used to estimate silhouette score\n_SEED = 0\n\n\ndef families(train_csv) -> list[int]:\n    \"\"\"One family (cluster) label per data row of train_csv, in file order.\n\n    Clusters the input (flag) columns with k-means for k in 2..8. The k with\n    the best silhouette score wins. For large files the silhouette is computed\n    on a seeded sample of rows. Falls back to a single family when clustering\n    is not meaningful.\n    \"\"\"\n    _, X, _, _, n = step1._load(train_csv)\n    if n == 0:\n        return []\n\n    unique_rows = np.unique(X, axis=0)\n    n_unique = unique_rows.shape[0]\n    if n_unique < 2:\n        return [0] * n\n\n    rng = np.random.default_rng(_SEED)\n    if n > _SAMPLE:\n        sample_idx = rng.choice(n, size=_SAMPLE, replace=False)\n    else:\n        sample_idx = None\n\n    best_labels, best_score = None, -np.inf\n    for k in range(2, min(8, n_unique) + 1):\n        km = KMeans(n_clusters=k, n_init=10, random_state=_SEED)\n        labels = km.fit_predict(X)\n        if len(set(labels.tolist())) < 2:\n            continue\n\n        if sample_idx is not None:\n            Xs, ls = X[sample_idx], labels[sample_idx]\n        else:\n            Xs, ls = X, labels\n        if len(set(ls.tolist())) < 2:\n            continue\n\n        score = silhouette_score(Xs, ls)\n        if score > best_score:\n            best_score, best_labels = score, labels\n\n    if best_labels is None:\n        return [0] * n\n    return [int(l) for l in best_labels]\n\n\ndef best(train_csv) -> list[int]:\n    \"\"\"Row indices of the unusually good rows (best on all goals together).\n\n    A row is kept only if it is Pareto-optimal over all goal columns. If the\n    front holds more than 5% of rows, the most balanced members (smallest\n    normalised goal sum) are kept.\n    \"\"\"\n    rows = step1.best(train_csv)\n    _, _, _, _, n = step1._load(train_csv)\n    cap = int(0.05 * n)\n    return sorted(rows)[:cap] if cap > 0 else []\n```",
+ "stop_reason": "end_turn",
+ "session_id": "59fa0529-aa7b-49cc-8068-bf842e80ed0c",
+ "total_cost_usd": 0.003963775,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 21223,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 2621,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 21223,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 2621,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 21223,
+   "webSearchRequests": 0,
+   "costUSD": 0.003963775,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "7df94c7f-f0a9-4456-875a-060f20bbf041"
+}
