@@ -1,0 +1,19 @@
+{
+ "domain": "players",
+ "step": 20,
+ "skill": "race",
+ "ok": true,
+ "score": null,
+ "baseline": null,
+ "better": null,
+ "extra": {
+  "ours": 0.23687423687423687,
+  "top_overall": 0.2222222222222222,
+  "random_search": 0.3333333333333333,
+  "forest_tuner": 0.2222222222222222,
+  "guesser": 0.26841869659835943,
+  "forest_regressor": 0.29451526024224395,
+  "penalty_guesser": 0.2910999555950389,
+  "penalty_forest": 0.295499722566771
+ }
+}
