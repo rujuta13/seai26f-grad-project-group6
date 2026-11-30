@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 27090,
+ "duration_api_ms": 27071,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step4.py: streaming keep/discard decisions and drift warning for nightly results.\n\nstream: a new row is kept when no earlier-known row (training rows plus the\nrows already streamed) dominates it. This is the same Pareto test step1 uses.\n\ndrift: each new row is checked against the 80% interval that step2 predicts\nfrom its flags. A row \"misses\" when any goal falls outside its interval. The\ntraining data gives the expected miss rate, and a one-sided exact binomial\ntest on the running miss count raises the warning at the first row where the\nmisses are significantly too frequent.\n\"\"\"\nimport math\n\nimport numpy as np\n\nimport step2\nfrom step1 import _load, _goal_matrix\n\n_MIN_ROWS = 10       # rows to see before any drift warning\n_ALPHA = 0.01        # significance for the drift warning\n_DEFAULT_MISS = 0.2  # fallback expected miss rate when training cannot calibrate\n\n\ndef stream(train_csv, rows) -> list[bool]:\n    \"\"\"Keep (True) or discard (False) each row, in arrival order.\n\n    A row is kept when no training row or earlier streamed row dominates it\n    (at least as good on every goal and strictly better on one).\n    \"\"\"\n    train_rows, _, max_cols, min_cols = _load(train_csv)\n    width = len(max_cols) + len(min_cols)\n    if train_rows:\n        ref = _goal_matrix(train_rows, max_cols, min_cols)\n    else:\n        ref = np.empty((0, width), dtype=float)\n\n    decisions = []\n    for r in rows:\n        g = _goal_matrix([r], max_cols, min_cols)[0]\n        if ref.shape[0] == 0:\n            dominated = False\n        else:\n            ge = np.all(ref >= g, axis=1)\n            gt = np.any(ref > g, axis=1)\n            dominated = bool(np.any(ge & gt))\n        decisions.append(not dominated)\n        ref = np.vstack([ref, g[None, :]])\n    return decisions\n\n\ndef _train_miss_rate(train_csv) -> float:\n    \"\"\"Leave-one-out share of training rows with any goal outside its interval.\"\"\"\n    _, _, X, Y, nn, half_width, k = step2._fit(train_csv)\n    n = X.shape[0]\n    if nn is None or n < 2 or k <= 0:\n        return _DEFAULT_MISS\n\n    _, idx = nn.kneighbors(X, n_neighbors=min(k + 1, n))\n    misses = 0\n    for i in range(n):\n        keep = [int(j) for j in idx[i] if int(j) != i][:k]\n        est = Y[keep].mean(axis=0)\n        if np.any(np.abs(Y[i] - est) > half_width):\n            misses += 1\n    rate = misses / n\n    return min(max(rate, 1e-3), 0.999)\n\n\ndef _binom_tail(m, n, p) -> float:\n    \"\"\"P(X >= m) for X ~ Binomial(n, p), computed exactly.\"\"\"\n    terms = [math.comb(n, k) * (p ** k) * ((1.0 - p) ** (n - k))\n             for k in range(m, n + 1)]\n    return math.fsum(terms)\n\n\ndef drift(train_csv, rows) -> int | None:\n    \"\"\"Index into `rows` of the first row where the results stop matching training.\n\n    Returns None if no drift is detected.\n    \"\"\"\n    if not rows:\n        return None\n\n    _, goals, _, _, _, _, _ = step2._fit(train_csv)\n    p0 = _train_miss_rate(train_csv)\n\n    misses = 0\n    for i, r in enumerate(rows):\n        pred = step2.guess(train_csv, r)\n        outside = False\n        for g in goals:\n            _, lo, hi = pred[g]\n            val = float(r[g])\n            if not (lo <= val <= hi):\n                outside = True\n                break\n        if outside:\n            misses += 1\n\n        n_seen = i + 1\n        if n_seen >= _MIN_ROWS and misses > 0:\n            if _binom_tail(misses, n_seen, p0) < _ALPHA:\n                return i\n    return None\n```",
+ "stop_reason": "end_turn",
+ "session_id": "a07c7f4a-9f7a-4e90-bf50-b2b4cdd9dcd3",
+ "total_cost_usd": 0.0034394,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 4296,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 5804,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 4296,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 5804,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 4296,
+   "webSearchRequests": 0,
+   "costUSD": 0.0034394,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "f18f2290-9d05-4277-b86d-26dbeb9da3ec"
+}
