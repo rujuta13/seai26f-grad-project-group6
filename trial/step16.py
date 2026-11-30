@@ -1,0 +1,20 @@
+"""step16.py: justify the recommended flag set and single builds in plain words.
+
+The client's two requests, a case for signing a player and a checkable reason
+for rating a player low, are both answered by step6. explain gives the
+recommended row's reasons with the Pareto and permutation-test checks, and why
+gives the verdict and the flagged columns for one row. This module reuses those
+functions unchanged and only fixes the public signatures.
+"""
+import step6
+
+
+def explain(train_csv) -> str:
+    """Reasons, in plain words a skeptical expert can check, for what makes rows good."""
+    return step6.explain(train_csv)
+
+
+def why(train_csv, row) -> str:
+    """One or two sentences on why this row (goals included) is good or bad."""
+    return step6.why(train_csv, row)
+
