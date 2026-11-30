@@ -1,0 +1,16 @@
+{
+ "domain": "marketing",
+ "step": 25,
+ "skill": "blame",
+ "ok": true,
+ "score": 0.02445534442331539,
+ "baseline": 0.03047795579998813,
+ "better": "higher",
+ "extra": {
+  "named": [
+   "KIDHOME",
+   "EDUCATION_2N CYCLE",
+   "MARITAL_TOGETHER"
+  ]
+ }
+}
