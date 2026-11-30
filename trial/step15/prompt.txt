@@ -1,0 +1,1751 @@
+Use the Python 3.13 standard library plus scikit-learn 1.7 and numpy 1.26. No other third-party packages.
+
+Data conventions:
+- Data files are csv files (MOOT format). Column names ending in "+" are goals to maximise,
+  "-" goals to minimise; names ending in "X" are ignored; every other column is an input.
+- A *row* is a dict {column name: value}; numbers are floats, other cells are strings.
+- Row indices count data rows of a csv from 0 (header excluded).
+- `train_csv` / `test_csv` are paths to such files, about 800 / 200 rows.
+
+The data file starts like this (header, then two rows):
+```
+num,Rank,Name,OVR,PAC,SHO,PAS,DRI,DEF,PHY,Acceleration,Sprint Speed,Positioning,Finishing,Shot Power,Long Shots,Volleys,Penalties+,Vision,Crossing,Free Kick Accuracy,Short Passing,Long Passing,Curve,Dribbling,Agility,Balance,Reactions,Ball Control,Composure,Interceptions,Heading Accuracy,Def Awareness,Standing Tackle,Sliding Tackle,Jumping,Stamina,Strength+,Aggression,Position,Weak foot,Skill moves,Preferred foot,Height,Weight,Alternative positions,Age,Nation,League,Team,play style,url,GK Diving,GK Handling,GK Kicking,GK Positioning,GK Reflexes
+1735,2318,0,74,69,54,70,70,72,74,67,70,65,57,59,42,47,52,63,74,48,72,73,72,69,68,65,73,73,68,74,73,72,72,71,79,77,74,68,0,5,3,0,0,0,0,27,0,0,0,0,0,65.88294147,63.91445723,63.02151076,64.3931966,66.74537269
+1180,1525,0,76,69,37,66,63,77,77,63,74,57,29,62,28,32,39,64,65,34,72,68,54,62,54,55,78,65,71,76,74,77,78,76,79,79,76,74,0,3,2,0,0,0,0,24,0,0,0,0,0,65.88294147,63.91445723,63.02151076,64.3931966,66.74537269
+```
+
+Earlier steps of this project. Their files sit in the same directory as yours and can be imported (e.g. `from step1 import ...`):
+
+### step1.py
+```python
+"""step1.py: flag-family clustering and best-row selection for the MOOT-format CSV."""
+
+import csv
+
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
+
+
+def _load(path):
+    """Return (input_names, input_matrix_cols, goal_names, goal_matrix, n_rows).
+
+    Input columns are numeric where possible; non-numeric inputs are ordinal-encoded.
+    Goals are returned sign-adjusted so that smaller is always better.
+    """
+    with open(path, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+
+    input_idx, goal_idx, goal_sign, goal_names = [], [], [], []
+    input_names = []
+    for j, name in enumerate(header):
+        if name.endswith("+"):
+            goal_idx.append(j)
+            goal_sign.append(-1.0)  # maximise -> negate so smaller is better
+            goal_names.append(name)
+        elif name.endswith("-"):
+            goal_idx.append(j)
+            goal_sign.append(1.0)   # minimise
+            goal_names.append(name)
+        elif name.endswith("X"):
+            continue                # ignored column
+        else:
+            input_idx.append(j)
+            input_names.append(name)
+
+    n = len(raw)
+
+    # Inputs: float where possible, otherwise ordinal-encode the column.
+    X = np.zeros((n, len(input_idx)), dtype=float)
+    for c, j in enumerate(input_idx):
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        try:
+            X[:, c] = [float(v) for v in cells]
+        except ValueError:
+            codes = {}
+            for i, v in enumerate(cells):
+                X[i, c] = codes.setdefault(v, len(codes))
+
+    # Goals: numeric, sign-adjusted to minimisation.
+    G = np.zeros((n, len(goal_idx)), dtype=float)
+    for c, (j, s) in enumerate(zip(goal_idx, goal_sign)):
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        G[:, c] = [float(v) * s for v in cells]
+
+    return input_names, X, goal_names, G, n
+
+
+def families(train_csv) -> list[int]:
+    """Return one family (cluster) label per data row of train_csv, in file order.
+
+    Clusters the input (flag) columns with k-means; k in 2..8 is chosen by
+    silhouette score. Falls back to a single family when clustering is not
+    meaningful.
+    """
+    _, X, _, _, n = _load(train_csv)
+    if n == 0:
+        return []
+
+    unique_rows = np.unique(X, axis=0)
+    n_unique = unique_rows.shape[0]
+    if n_unique < 2:
+        return [0] * n
+
+    best_labels, best_score = None, -np.inf
+    for k in range(2, min(8, n_unique) + 1):
+        km = KMeans(n_clusters=k, n_init=10, random_state=0)
+        labels = km.fit_predict(X)
+        if len(set(labels.tolist())) < 2:
+            continue
+        score = silhouette_score(X, labels)
+        if score > best_score:
+            best_score, best_labels = score, labels
+
+    if best_labels is None:
+        return [0] * n
+    return [int(l) for l in best_labels]
+
+
+def best(train_csv) -> list[int]:
+    """Return row indices of the unusually good rows (best on all goals together).
+
+    Rows are kept only if they are Pareto-optimal over all goals (no other row is
+    at least as good on every goal and strictly better on one). If the front holds
+    more than 5% of rows, the most balanced members (smallest normalised goal sum)
+    are kept.
+    """
+    _, _, _, G, n = _load(train_csv)
+    cap = int(0.05 * n)
+    if n == 0 or G.shape[1] == 0 or cap == 0:
+        return []
+
+    # Pareto front (minimisation on all columns of G).
+    on_front = np.ones(n, dtype=bool)
+    for i in range(n):
+        dominated = np.all(G <= G[i], axis=1) & np.any(G < G[i], axis=1)
+        if dominated.any():
+            on_front[i] = False
+    front = np.flatnonzero(on_front)
+
+    if len(front) > cap:
+        F = G[front]
+        lo, hi = F.min(axis=0), F.max(axis=0)
+        rng = np.where(hi - lo > 0, hi - lo, 1.0)
+        score = ((F - lo) / rng).sum(axis=1)
+        order = np.argsort(score, kind="stable")
+        front = front[order[:cap]]
+
+    return sorted(int(i) for i in front)
+```
+
+### step2.py
+```python
+"""step2.py: guess each goal's value for a flag set before benchmarking it.
+
+Model: one random forest per goal, fitted on the training rows. The point
+estimate is the forest prediction. The low/high range comes from the
+out-of-bag residual quantiles (5th and 95th percentiles), so it reflects how
+far the forest's predictions have actually missed on rows it did not train on.
+Goals that are strictly positive are modelled on a log scale, which keeps
+the estimates and ranges positive.
+"""
+
+import csv
+import math
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+
+_CACHE = {}
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _read_schema(header):
+    inputs, goals = [], []
+    for j, name in enumerate(header):
+        if name.endswith("+") or name.endswith("-"):
+            goals.append((name, j))
+        elif name.endswith("X"):
+            continue
+        else:
+            inputs.append((name, j))
+    return inputs, goals
+
+
+def _encode_train(raw, inputs):
+    """Build the training input matrix and the per-column encoders."""
+    n = len(raw)
+    X = np.zeros((n, len(inputs)), dtype=float)
+    encoders = []
+    for c, (_, j) in enumerate(inputs):
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        try:
+            X[:, c] = [float(v) for v in cells]
+            encoders.append(None)  # numeric column
+        except ValueError:
+            codes = {}
+            for i, v in enumerate(cells):
+                X[i, c] = codes.setdefault(v, len(codes))
+            encoders.append(codes)  # categorical column
+    return X, encoders
+
+
+def _encode_row(row, inputs, encoders):
+    """Encode one row dict with the same mapping used for training."""
+    x = np.zeros(len(inputs), dtype=float)
+    for c, ((name, _), codes) in enumerate(zip(inputs, encoders)):
+        value = row.get(name)
+        if codes is None:
+            v = _num(value)
+            x[c] = 0.0 if math.isnan(v) else v
+        else:
+            x[c] = codes.get("" if value is None else str(value), -1.0)
+    return x
+
+
+def _fit_goal(X, y):
+    """Fit one goal. Returns a dict describing how to predict it."""
+    ok = np.isfinite(y)
+    Xk, yk = X[ok], y[ok]
+    info = {
+        "min": float(yk.min()) if yk.size else 0.0,
+        "max": float(yk.max()) if yk.size else 0.0,
+        "median": float(np.median(yk)) if yk.size else 0.0,
+        "rf": None,
+        "log": False,
+        "res_lo": 0.0,
+        "res_hi": 0.0,
+    }
+    if yk.size < 10:
+        return info
+
+    log = bool(np.all(yk > 0))
+    target = np.log(yk) if log else yk
+
+    rf = RandomForestRegressor(
+        n_estimators=300,
+        min_samples_leaf=2,
+        bootstrap=True,
+        oob_score=True,
+        random_state=0,
+        n_jobs=1,
+    )
+    rf.fit(Xk, target)
+
+    oob = rf.oob_prediction_
+    good = np.isfinite(oob)
+    if good.sum() >= 5:
+        resid = target[good] - oob[good]
+        info["res_lo"] = float(np.quantile(resid, 0.05))
+        info["res_hi"] = float(np.quantile(resid, 0.95))
+    info["rf"] = rf
+    info["log"] = log
+    return info
+
+
+def _fit(train_csv):
+    if train_csv in _CACHE:
+        return _CACHE[train_csv]
+
+    with open(train_csv, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+
+    inputs, goals = _read_schema(header)
+    X, encoders = _encode_train(raw, inputs)
+
+    models = {}
+    for name, j in goals:
+        y = np.array(
+            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float
+        )
+        models[name] = _fit_goal(X, y)
+
+    _CACHE[train_csv] = (inputs, encoders, models)
+    return _CACHE[train_csv]
+
+
+def guess(train_csv, row) -> dict[str, tuple[float, float, float]]:
+    """Return {goal: (estimate, low, high)} for every goal of the training file.
+
+    `row` is a dict of input column values with the goal columns removed.
+    low..high is the range the true value is expected to fall in (the 5th to
+    95th percentile of out-of-bag residuals, applied to the forest prediction).
+    """
+    inputs, encoders, models = _fit(train_csv)
+    x = _encode_row(row, inputs, encoders).reshape(1, -1)
+
+    result = {}
+    for goal, info in models.items():
+        if info["rf"] is None:
+            # Too few rows to fit a model: fall back to the observed spread.
+            result[goal] = (info["median"], info["min"], info["max"])
+            continue
+
+        pred = float(info["rf"].predict(x)[0])
+        lo_t = pred + info["res_lo"]
+        hi_t = pred + info["res_hi"]
+
+        if info["log"]:
+            est, low, high = math.exp(pred), math.exp(lo_t), math.exp(hi_t)
+        else:
+            est, low, high = pred, lo_t, hi_t
+
+        low, high = min(low, est), max(high, est)
+        result[goal] = (float(est), float(low), float(high))
+
+    return result
+```
+
+### step3.py
+```python
+"""step3.py: certify whether two sets of measurements differ.
+
+A difference is reported only when it is both statistically significant and
+large enough to matter. Significance comes from a seeded permutation test on
+the Mann-Whitney U statistic (no distributional assumptions, so it suits
+noisy run times). Practical size comes from Cliff's delta, a non-parametric
+effect size, compared against the "negligible" cutoff of Romano et al. (2006).
+"""
+
+import numpy as np
+
+
+_SEED = 1
+_PERMS = 2000
+_ALPHA = 0.05
+_MIN_EFFECT = 0.147  # |Cliff's delta| below this is negligible
+
+
+def _clean(values):
+    arr = np.asarray(list(values), dtype=float).ravel()
+    return arr[np.isfinite(arr)]
+
+
+def _average_ranks(z):
+    """Ranks of z (1-based), with tied values sharing their average rank."""
+    _, inverse, counts = np.unique(z, return_inverse=True, return_counts=True)
+    cum = np.cumsum(counts)
+    avg = cum - (counts - 1) / 2.0
+    return avg[inverse]
+
+
+def _cliff_delta(ranks, n, m):
+    """Cliff's delta of the first n ranked values (xs) against the last m (ys)."""
+    u = ranks[:n].sum() - n * (n + 1) / 2.0  # Mann-Whitney U for xs
+    return 2.0 * u / (n * m) - 1.0
+
+
+def same(xs, ys) -> bool:
+    """True if xs and ys are NOT really different (the gap is noise).
+
+    xs, ys: lists of numbers (e.g. run times). Non-finite values are ignored.
+    Returns False only when the difference is both statistically significant
+    (permutation test, alpha = 0.05) and non-negligible (|Cliff's delta| >= 0.147).
+    Empty inputs cannot show a difference, so they return True.
+    """
+    x = _clean(xs)
+    y = _clean(ys)
+    n, m = x.size, y.size
+    if n == 0 or m == 0:
+        return True
+
+    z = np.concatenate([x, y])
+    ranks = _average_ranks(z)
+    observed = abs(_cliff_delta(ranks, n, m))
+    if observed < _MIN_EFFECT:
+        return True
+
+    # Permutation test: shuffling the pooled ranks is equivalent to shuffling
+    # the group labels, and keeps the test distribution-free.
+    rng = np.random.default_rng(_SEED)
+    at_least = 0
+    for _ in range(_PERMS):
+        shuffled = rng.permutation(ranks)
+        if abs(_cliff_delta(shuffled, n, m)) >= observed - 1e-12:
+            at_least += 1
+    p_value = (at_least + 1) / (_PERMS + 1)
+
+    return p_value >= _ALPHA
+```
+
+### step4.py
+```python
+"""step4.py: streaming keep/drop decisions and drift warnings for nightly results."""
+
+import csv
+import math
+
+import numpy as np
+
+import step3
+
+
+_W = 20          # block size for drift checks
+_Q = 0.95        # quantile of leave-one-out distances used as the flag threshold
+_CACHE = {}
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _state(train_csv):
+    if train_csv in _CACHE:
+        return _CACHE[train_csv]
+
+    with open(train_csv, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+    n = len(raw)
+
+    inputs, goals = [], []  # inputs: (name, j); goals: (name, j, sign)
+    for j, name in enumerate(header):
+        if name.endswith("+"):
+            goals.append((name, j, -1.0))   # maximise -> negate
+        elif name.endswith("-"):
+            goals.append((name, j, 1.0))    # minimise
+        elif name.endswith("X"):
+            continue
+        else:
+            inputs.append((name, j))
+
+    # Input encoding, identical in spirit to step1: numeric if possible, else ordinal codes.
+    k = len(inputs)
+    X = np.zeros((n, k), dtype=float)
+    encoders = []  # (name, codes-dict or None)
+    for c, (name, j) in enumerate(inputs):
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        try:
+            X[:, c] = [float(v) for v in cells]
+            encoders.append((name, None))
+        except ValueError:
+            codes = {}
+            for i, v in enumerate(cells):
+                X[i, c] = codes.setdefault(v, len(codes))
+            encoders.append((name, codes))
+
+    # Standardise inputs with training statistics.
+    if n > 0 and k > 0:
+        mu = X.mean(axis=0)
+        sd = X.std(axis=0)
+    else:
+        mu = np.zeros(k)
+        sd = np.ones(k)
+    sd = np.where(sd > 0, sd, 1.0)
+    Z = (X - mu) / sd
+
+    # Flag threshold: quantile of each training row's nearest-other-row distance.
+    if n >= 2 and k > 0:
+        sq = (Z * Z).sum(axis=1)
+        D2 = np.maximum(sq[:, None] + sq[None, :] - 2.0 * (Z @ Z.T), 0.0)
+        D = np.sqrt(D2)
+        np.fill_diagonal(D, np.inf)
+        loo = D.min(axis=1)
+        thr = float(np.quantile(loo, _Q))
+    elif n >= 2:
+        thr = 0.0  # no inputs: every row matches every other row
+    else:
+        thr = math.inf
+    thr = max(thr, 1e-9)
+
+    # Goal data.
+    gv = {}
+    gmin_rows = []
+    gcols = []
+    for name, j, sign in goals:
+        vals = np.array(
+            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float
+        )
+        gv[name] = vals[np.isfinite(vals)]
+        gcols.append(sign * vals)
+    if goals and n:
+        G = np.column_stack(gcols)
+        G = G[np.all(np.isfinite(G), axis=1)]
+    else:
+        G = np.zeros((0, len(goals)))
+
+    state = {
+        "inputs": encoders,
+        "mu": mu,
+        "sd": sd,
+        "Z": Z,
+        "thr": thr,
+        "n": n,
+        "goals": goals,
+        "gv": gv,
+        "ref": G,  # sign-adjusted (smaller is better) training goal vectors
+    }
+    _CACHE[train_csv] = state
+    return state
+
+
+def _encode_row(row, encoders):
+    x = np.zeros(len(encoders), dtype=float)
+    for c, (name, codes) in enumerate(encoders):
+        value = row.get(name)
+        if codes is None:
+            v = _num(value)
+            x[c] = 0.0 if math.isnan(v) else v
+        else:
+            x[c] = codes.get("" if value is None else str(value), -1.0)
+    return x
+
+
+def _block_drifted(state, flags, goal_vals):
+    if flags and np.mean(flags) > 0.5:
+        return True
+    for name, _, _ in state["goals"]:
+        vals = np.asarray(goal_vals[name], dtype=float)
+        train_vals = state["gv"][name]
+        if vals.size >= 5 and train_vals.size >= 5:
+            if not step3.same(vals, train_vals):
+                return True
+    return False
+
+
+def stream(train_csv, rows) -> list[bool]:
+    """Keep a row if no earlier-known row (training or previously streamed) dominates it."""
+    state = _state(train_csv)
+    goals = state["goals"]
+    m = len(goals)
+    ref = state["ref"].copy()
+    out = []
+    for row in rows:
+        if m == 0:
+            out.append(False)
+            continue
+        g = np.array([sign * _num(row.get(name)) for name, _, sign in goals], dtype=float)
+        if not np.all(np.isfinite(g)):
+            out.append(False)
+            continue
+        if ref.shape[0] == 0:
+            keep = True
+        else:
+            dominated = np.any(np.all(ref <= g, axis=1) & np.any(ref < g, axis=1))
+            keep = not bool(dominated)
+        out.append(bool(keep))
+        ref = np.vstack([ref, g[None, :]])
+    return out
+
+
+def drift(train_csv, rows) -> int | None:
+    """Warn at the first block of recent rows whose inputs or goals no longer match training."""
+    state = _state(train_csv)
+    n = state["n"]
+    if n == 0:
+        return None
+
+    Z, mu, sd, thr = state["Z"], state["mu"], state["sd"], state["thr"]
+    goals = state["goals"]
+    flags = []
+    goal_vals = {name: [] for name, _, _ in goals}
+
+    for i, row in enumerate(rows):
+        x = _encode_row(row, state["inputs"])
+        z = (x - mu) / sd
+        if Z.shape[1] == 0:
+            d = 0.0
+        else:
+            d = float(np.sqrt(((Z - z) ** 2).sum(axis=1)).min())
+        flags.append(d > thr)
+
+        for name, _, _ in goals:
+            v = _num(row.get(name))
+            if math.isfinite(v):
+                goal_vals[name].append(v)
+
+        if len(flags) == _W:
+            if _block_drifted(state, flags, goal_vals):
+                return i
+            flags = []
+            goal_vals = {name: [] for name, _, _ in goals}
+
+    if len(flags) >= max(5, _W // 2):
+        if _block_drifted(state, flags, goal_vals):
+            return len(rows) - 1
+    return None
+```
+
+### step5.py
+```python
+"""step5.py: blame analysis. Which input columns go with the bad rows?"""
+
+import numpy as np
+
+import step1
+
+
+_BAD_QUANTILE = 0.75  # rows at or above this overall badness count as "bad"
+
+
+def blame(train_csv) -> list[str]:
+    """Input column names, most to blame for bad rows (bad on the goals) first.
+
+    Each goal is min-max scaled so that 1 is the worst observed value
+    (goals are already sign-adjusted so smaller is better). A row's badness
+    is the sum of its scaled goals. The top quartile of rows by badness is
+    "bad". For each input column, blame is the expected absolute shift in the
+    bad-row rate across that column's values:
+
+        sum over values v of P(v) * |P(bad | v) - P(bad)|
+
+    Columns with larger shifts come first. Ties keep file order.
+    """
+    names, X, _, G, n = step1._load(train_csv)
+    k = len(names)
+    if n == 0 or k == 0:
+        return list(names)
+    if G.shape[1] == 0:
+        # No goals means no notion of bad rows: nothing to blame.
+        return list(names)
+
+    lo = G.min(axis=0)
+    hi = G.max(axis=0)
+    rng = np.where(hi - lo > 0, hi - lo, 1.0)
+    badness = ((G - lo) / rng).sum(axis=1)
+
+    cut = np.quantile(badness, _BAD_QUANTILE)
+    bad = badness >= cut
+    if not bad.any() or bad.all():
+        return list(names)
+
+    p_bad = float(bad.mean())
+    scores = []
+    for c in range(k):
+        col = X[:, c]
+        s = 0.0
+        for v in np.unique(col):
+            m = col == v
+            s += float(m.mean()) * abs(float(bad[m].mean()) - p_bad)
+        scores.append(s)
+
+    order = sorted(range(k), key=lambda c: (-scores[c], c))
+    return [names[c] for c in order]
+```
+
+### step6.py
+```python
+"""step6.py: plain-language justification for the recommended flag set and for single builds."""
+
+import csv
+import math
+
+import numpy as np
+
+import step1
+import step2
+import step5
+
+
+_MIN_SUPPORT = 3  # a flag value must appear in this many builds to be discussed
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _raw(train_csv):
+    with open(train_csv, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+    return header, raw
+
+
+def _goal_names(header):
+    return [h for h in header if h.endswith("+") or h.endswith("-")]
+
+
+def explain(train_csv) -> str:
+    """Plain-language reasons for what makes training builds good.
+
+    Every claim is a count from the training file that a skeptical reader can
+    recompute by hand. These are associations in the sample, not proven causes.
+    """
+    header, raw = _raw(train_csv)
+    n = len(raw)
+    if n == 0:
+        return "No training builds were provided, so nothing can be explained."
+
+    goals = _goal_names(header)
+    good = step1.best(train_csv)
+    if not good:
+        return (
+            f"None of the {n} training builds can be singled out: "
+            "no build is Pareto-optimal on the goals "
+            f"({', '.join(goals) if goals else 'no goal columns'})."
+        )
+
+    in_front = np.zeros(n, dtype=bool)
+    in_front[good] = True
+    base = in_front.mean()
+
+    lines = [
+        f"Goals: {', '.join(goals)}. A build is 'good' here if no other training build "
+        "is at least as good on every goal and strictly better on at least one.",
+        f"{len(good)} of {n} training builds ({base:.0%}) meet that test.",
+        "The flags most associated with good builds, strongest first "
+        "(each line gives the share of builds with that flag value that are good, "
+        f"against the overall share of {base:.0%}):",
+    ]
+
+    shown = 0
+    for name in step5.blame(train_csv):
+        if shown >= 3:
+            break
+        j = header.index(name)
+        cells = [r[j] if j < len(r) else "" for r in raw]
+
+        best_v, best_gap, best_rate, best_cnt = None, -1.0, 0.0, 0
+        for v in sorted(set(cells)):
+            m = np.array([c == v for c in cells], dtype=bool)
+            cnt = int(m.sum())
+            if cnt < _MIN_SUPPORT:
+                continue
+            rate = float(in_front[m].mean())
+            gap = abs(rate - base)
+            if gap > best_gap:
+                best_v, best_gap, best_rate, best_cnt = v, gap, rate, cnt
+
+        if best_v is None or best_gap == 0.0:
+            continue
+        direction = "more often" if best_rate > base else "less often"
+        lines.append(
+            f"- {name} = {best_v!r}: {best_rate:.0%} of the {best_cnt} builds with this "
+            f"value are good, so good builds have it {direction} than the {base:.0%} baseline."
+        )
+        shown += 1
+
+    if shown == 0:
+        lines.append("- No single flag value separates good builds from the rest by enough to report.")
+
+    lines.append(
+        "Check: each line can be recomputed by counting rows in the training file. "
+        "With a small sample, treat these as leads to test, not established effects."
+    )
+    return "\n".join(lines)
+
+
+def why(train_csv, row) -> str:
+    """One or two sentences saying why this build is rated good or bad.
+
+    If the row carries its goal values, the rating is exact: it is checked
+    against the training builds. Otherwise the rating is a model estimate
+    from step2, and the sentence says so.
+    """
+    header, raw = _raw(train_csv)
+    goals = _goal_names(header)
+    if not goals:
+        return "Bad: no goal columns are defined, so this build cannot be rated."
+
+    _, _, goal_names, G, n = step1._load(train_csv)
+    vals = {name: _num(row.get(name)) for name in goal_names}
+
+    if n > 0 and all(math.isfinite(v) for v in vals.values()):
+        sign = np.array([-1.0 if name.endswith("+") else 1.0 for name in goal_names])
+        g = sign * np.array([vals[name] for name in goal_names], dtype=float)
+        dominators = np.all(G <= g, axis=1) & np.any(G < g, axis=1)
+        k = int(dominators.sum())
+        if k:
+            return (
+                f"Bad: {k} of the {n} training builds are at least as good on every goal "
+                "and strictly better on at least one, so this build is dominated."
+            )
+        return (
+            f"Good: no one of the {n} training builds is at least as good on every goal "
+            "and strictly better on one, so this build is Pareto-optimal on the training data."
+        )
+
+    # No usable goal values: fall back to the model estimate.
+    inputs_only = {k: v for k, v in row.items() if k not in goal_names}
+    estimates = step2.guess(train_csv, inputs_only)
+    better, total = 0, 0
+    parts = []
+    for name in goal_names:
+        if name not in estimates:
+            continue
+        est, lo, hi = estimates[name]
+        j = header.index(name)
+        observed = np.array([_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float)
+        observed = observed[np.isfinite(observed)]
+        if observed.size == 0:
+            continue
+        med = float(np.median(observed))
+        minimise = name.endswith("-")
+        ok = est < med if minimise else est > med
+        better += int(ok)
+        total += 1
+        parts.append(f"{name} estimated {est:.4g} (range {lo:.4g} to {hi:.4g}) vs training median {med:.4g}")
+
+    if total == 0:
+        return "Unrated: the row has no goal values and the model has no usable estimates."
+    verdict = "Good" if better * 2 > total else "Bad"
+    return (
+        f"{verdict} (model estimate, no measured goals): " + "; ".join(parts)
+        + f"; better than the median on {better} of {total} goals."
+    )
+```
+
+### step7.py
+```python
+"""step7.py: pick a good flag set while benchmarking at most `budget` builds.
+
+Inputs are known for every row of the blind file, but goal values are not.
+Goals are measured one row at a time through `label`. The search does three
+things:
+
+1. Benchmarks a spread of rows chosen by farthest-point sampling over the
+   standardised flags, so the first measurements cover the space.
+2. Fits a random forest on the measured rows, predicting the normalised goals
+   for every unmeasured row. The next row is the one with the best
+   lower-confidence bound on the normalised goal sum, so it balances
+   exploiting promising flags and exploring uncertain ones.
+3. Returns the measured row with the smallest normalised goal sum. Its
+   minimiser is always Pareto-optimal, and for one goal it is simply the best
+   measured value.
+
+If `goal` names one goal, only that goal is optimised.
+"""
+
+import csv
+import math
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+
+_SEED = 0
+_TREES = 100
+_KAPPA = 1.0  # exploration weight in the lower-confidence bound
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _read_blind(blind_csv):
+    """Return (raw rows, encoded input matrix, goal names, goal signs).
+
+    Goal signs are -1 for '+' (maximise) and +1 for '-' (minimise), so that
+    smaller is always better after multiplying by the sign.
+    """
+    with open(blind_csv, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+
+    input_idx = []
+    goal_idx, goal_names, goal_sign = [], [], []
+    for j, name in enumerate(header):
+        if name.endswith("+"):
+            goal_idx.append(j)
+            goal_names.append(name)
+            goal_sign.append(-1.0)
+        elif name.endswith("-"):
+            goal_idx.append(j)
+            goal_names.append(name)
+            goal_sign.append(1.0)
+        elif name.endswith("X"):
+            continue
+        else:
+            input_idx.append(j)
+
+    n = len(raw)
+    X = np.zeros((n, len(input_idx)), dtype=float)
+    for c, j in enumerate(input_idx):
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        try:
+            X[:, c] = [float(v) for v in cells]
+        except ValueError:
+            codes = {}
+            for i, v in enumerate(cells):
+                X[i, c] = codes.setdefault(v, len(codes))
+    return raw, X, goal_names, np.array(goal_sign, dtype=float)
+
+
+def _targets(goal_names, goal):
+    """Indices of the goal columns to optimise."""
+    if goal is None:
+        return list(range(len(goal_names)))
+    for cand in (goal, goal + "+", goal + "-"):
+        if cand in goal_names:
+            return [goal_names.index(cand)]
+    raise ValueError(f"unknown goal {goal!r}; goal columns are {goal_names}")
+
+
+def _farthest(Z, labeled_idx, unl):
+    """Unmeasured row farthest from every measured row."""
+    D = np.linalg.norm(
+        Z[unl][:, None, :] - Z[labeled_idx][None, :, :], axis=2
+    ).min(axis=1)
+    return int(unl[int(np.argmax(D))])
+
+
+def _model_pick(Z, labeled, unl):
+    """Unmeasured row with the best lower-confidence bound, or None if no model is usable."""
+    good = sorted(i for i, v in labeled.items() if np.all(np.isfinite(v)))
+    if len(good) < 3:
+        return None
+
+    Y = np.array([labeled[i] for i in good], dtype=float)
+    m = Y.shape[1]
+    lo = Y.min(axis=0)
+    span = np.where(Y.max(axis=0) - lo > 0, Y.max(axis=0) - lo, 1.0)
+    Yn = (Y - lo) / span  # normalised goals, roughly in [0, 1]
+
+    rf = RandomForestRegressor(n_estimators=_TREES, random_state=_SEED, n_jobs=1)
+    rf.fit(Z[good], Yn.ravel() if m == 1 else Yn)
+
+    Zu = Z[unl]
+    preds = np.stack(
+        [e.predict(Zu).reshape(len(unl), m) for e in rf.estimators_]
+    )  # shape (trees, candidates, goals)
+    mean = preds.mean(axis=0)
+    std = preds.std(axis=0)
+    acq = mean.sum(axis=1) - _KAPPA * np.sqrt((std ** 2).sum(axis=1))
+    return int(unl[int(np.argmin(acq))])
+
+
+def _best_measured(labeled):
+    """Measured row with the smallest normalised goal sum (missing goals count as worst)."""
+    idx = sorted(labeled)
+    Y = np.array([labeled[i] for i in idx], dtype=float)
+    score = np.zeros(len(idx))
+    for k in range(Y.shape[1]):
+        col = Y[:, k]
+        f = np.isfinite(col)
+        if not f.any():
+            score += np.inf
+            continue
+        lo, hi = col[f].min(), col[f].max()
+        span = hi - lo if hi - lo > 0 else 1.0
+        s = np.full(len(idx), np.inf)
+        s[f] = (col[f] - lo) / span
+        score += s
+    return idx[int(np.argmin(score))]
+
+
+def choose(blind_csv, label, budget=30, goal=None) -> int:
+    """Return the index of the best flag set found using at most `budget` label() calls.
+
+    blind_csv: MOOT-format csv whose goal cells are all '?'.
+    label(i): returns the goal values of row i as a dict {goal column: value}.
+    budget: maximum number of label() calls.
+    goal: optional single goal column name to optimise alone.
+    """
+    raw, X, goal_names, sign = _read_blind(blind_csv)
+    n = len(raw)
+    if n == 0:
+        raise ValueError("blind_csv has no data rows")
+    if not goal_names:
+        raise ValueError("blind_csv has no goal columns")
+    if budget < 1:
+        raise ValueError("budget must be at least 1")
+
+    targets = _targets(goal_names, goal)
+    t_sign = sign[targets]
+    m = len(targets)
+
+    labeled = {}  # row index -> sign-adjusted target goal vector (NaN where missing)
+    calls = 0
+
+    def measure(i):
+        nonlocal calls
+        if calls >= budget:
+            raise RuntimeError(f"label budget of {budget} exhausted")
+        calls += 1
+        values = label(i)
+        vec = np.empty(m, dtype=float)
+        for k, t in enumerate(targets):
+            v = _num(values.get(goal_names[t]))
+            vec[k] = t_sign[k] * v if math.isfinite(v) else math.nan
+        labeled[i] = vec
+
+    # With no input columns every row is the same flag set: measure one and stop.
+    if X.shape[1] == 0:
+        measure(0)
+        return 0
+
+    mu = X.mean(axis=0)
+    sd = X.std(axis=0)
+    sd = np.where(sd > 0, sd, 1.0)
+    Z = (X - mu) / sd
+
+    target_n = min(budget, n)
+    n_init = min(target_n, max(3, target_n // 3))
+
+    # Initial design: farthest-point sampling from a seeded random start.
+    rng = np.random.default_rng(_SEED)
+    cur = int(rng.integers(n))
+    chosen = []
+    dist = np.full(n, np.inf)
+    while True:
+        chosen.append(cur)
+        dist = np.minimum(dist, np.linalg.norm(Z - Z[cur], axis=1))
+        if len(chosen) >= n_init:
+            break
+        d = dist.copy()
+        d[chosen] = -np.inf
+        cur = int(np.argmax(d))
+    for i in chosen:
+        measure(i)
+
+    # Adaptive phase: model-guided choice, falling back to diversity.
+    while len(labeled) < target_n:
+        unl = np.array([i for i in range(n) if i not in labeled], dtype=int)
+        pick = _model_pick(Z, labeled, unl)
+        if pick is None or pick in labeled:
+            pick = _farthest(Z, sorted(labeled), unl)
+        measure(pick)
+
+    return _best_measured(labeled)
+```
+
+### step8.py
+```python
+"""step8.py: smallest set of flag changes that turns a slow build into a fast one.
+
+The search works on the step2 forest models, so no candidate is benchmarked.
+A flag set counts as good when its predicted goals beat the training median on
+every goal. The search tries 1 changed flag, then 2, and so on up to
+`_MAX_CHANGES`. At the first size that yields a good candidate it returns the
+one with the smallest normalised predicted goal sum. Flags named in `frozen`
+are never changed. If no candidate is good, it returns the candidate that beats
+the median on the most goals, using the fewest changes to break ties.
+"""
+
+import csv
+import itertools
+import math
+
+import numpy as np
+
+import step1
+import step2
+
+
+_MAX_CHANGES = 4        # largest number of flags changed at once
+_MAX_PER = 50_000       # largest candidate batch for one column combination
+_MAX_TOTAL = 300_000    # cap on total candidates scored across the search
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _read_raw(train_csv):
+    with open(train_csv, newline="") as f:
+        reader = csv.reader(f)
+        next(reader)
+        return [r for r in reader if any(c.strip() for c in r)]
+
+
+def _predict_min(models, goal_names, signs, X):
+    """Predicted goals in minimisation units, shape (rows, goals)."""
+    cols = []
+    for name, s in zip(goal_names, signs):
+        info = models[name]
+        if info["rf"] is None:
+            cols.append(np.full(X.shape[0], s * info["median"], dtype=float))
+            continue
+        pred = info["rf"].predict(X)
+        est = np.exp(pred) if info["log"] else pred
+        cols.append(s * np.asarray(est, dtype=float))
+    return np.column_stack(cols)
+
+
+def _apply(row, inputs, options, changes):
+    out = dict(row)
+    for c, i in changes:
+        out[inputs[c][0]] = options[c][int(i)][1]
+    return out
+
+
+def fix(train_csv, row, frozen=()) -> dict:
+    """Return the row's inputs with as few values changed as possible so it becomes good.
+
+    `frozen` names input columns that must not change. The result is a copy of
+    `row` with only the changed values replaced.
+    """
+    if isinstance(frozen, str):
+        frozen = (frozen,)
+    frozen_set = set(frozen)
+
+    inputs, encoders, models = step2._fit(train_csv)
+    _, _, goal_names, G, n = step1._load(train_csv)
+    if n == 0 or not goal_names:
+        return dict(row)
+
+    signs = np.array([-1.0 if g.endswith("+") else 1.0 for g in goal_names], dtype=float)
+    med = np.median(G, axis=0)  # sign-adjusted, so smaller is better
+    scale = np.where(np.abs(med) > 0, np.abs(med), 1.0)
+    n_goals = len(goal_names)
+
+    x0 = step2._encode_row(row, inputs, encoders)
+
+    def evaluate(X):
+        P = _predict_min(models, goal_names, signs, X)
+        better = (P < med).sum(axis=1)
+        score = (P / scale).sum(axis=1)
+        return better, score
+
+    # The row may already be good as it stands.
+    b0, _ = evaluate(x0.reshape(1, -1))
+    if int(b0[0]) == n_goals:
+        return dict(row)
+
+    # Candidate values per input column, as (encoded code, output value).
+    raw = _read_raw(train_csv)
+    options = []
+    for c, ((name, j), codes) in enumerate(zip(inputs, encoders)):
+        if name in frozen_set:
+            options.append([])
+            continue
+        if codes is None:
+            vals = set()
+            for r in raw:
+                v = _num(r[j]) if j < len(r) else math.nan
+                if math.isfinite(v):
+                    vals.add(v)
+            opts = [(v, v) for v in sorted(vals) if v != x0[c]]
+        else:
+            opts = [(float(code), text) for text, code in codes.items()
+                    if float(code) != x0[c]]
+        options.append(opts)
+
+    codes_arr = [np.array([o[0] for o in opts], dtype=float) for opts in options]
+    eligible = [c for c in range(len(inputs)) if options[c]]
+    max_k = min(_MAX_CHANGES, len(eligible))
+
+    best_fb = None  # (key, cols, idx_row)
+    evaluated = 0
+    exhausted = False
+
+    for k in range(1, max_k + 1):
+        best_good = None  # (score, cols, idx_row)
+        for cols in itertools.combinations(eligible, k):
+            size = math.prod(len(options[c]) for c in cols)
+            if size == 0 or size > _MAX_PER:
+                continue
+            if evaluated + size > _MAX_TOTAL:
+                exhausted = True
+                break
+
+            idx = np.array(
+                list(itertools.product(*(range(len(options[c])) for c in cols))),
+                dtype=int,
+            )
+            X = np.repeat(x0[None, :], idx.shape[0], axis=0)
+            for t, c in enumerate(cols):
+                X[:, c] = codes_arr[c][idx[:, t]]
+            evaluated += idx.shape[0]
+
+            b, score = evaluate(X)
+
+            good = b == n_goals
+            if good.any():
+                r = int(np.argmin(np.where(good, score, np.inf)))
+                if best_good is None or score[r] < best_good[0]:
+                    best_good = (float(score[r]), cols, idx[r])
+
+            # Fallback ranking: most goals beaten, then fewest changes, then score.
+            order = np.lexsort((score, -b))
+            r = int(order[0])
+            key = (-int(b[r]), k, float(score[r]))
+            if best_fb is None or key < best_fb[0]:
+                best_fb = (key, cols, idx[r])
+
+        if best_good is not None:
+            _, cols, idx_row = best_good
+            return _apply(row, inputs, options, list(zip(cols, idx_row)))
+        if exhausted:
+            break
+
+    if best_fb is None:
+        return dict(row)
+    _, cols, idx_row = best_fb
+    return _apply(row, inputs, options, list(zip(cols, idx_row)))
+```
+
+### step9.py
+```python
+"""step9.py: flag suspicious benchmark rows and unusual flag sets.
+
+`odd(train_csv, rows)` gives each row a suspicion score. Higher means more
+likely a glitch, a typo, or unlike anything in the training file. The score
+has two parts, added together:
+
+1. Input novelty. The distance from the row's flags to its nearest training
+   row, scaled by the 95th percentile of each training row's distance to its
+   nearest other training row. Numeric flags are standardised with training
+   statistics. Categorical flags count one unit per mismatch, and a value never
+   seen in training always mismatches. A missing numeric flag adds a fixed
+   penalty.
+2. Goal outlierness. For each goal, the robust z-score of the row's value
+   against the training median and MAD (falling back to the standard deviation
+   when the MAD is zero). The largest z over all goals is divided by 3, so
+   that a typical 3-sigma outlier adds about 1. A missing or non-numeric goal
+   counts as an extreme outlier.
+
+The scores are heuristics, not probabilities. They rank rows; they do not
+prove a row is wrong.
+"""
+
+import csv
+import math
+
+import numpy as np
+
+
+_EPS = 1e-12
+_CAP = 1e6          # ceiling for any single distance or z-score
+_MISSING_D2 = 16.0  # squared-distance penalty for a missing numeric flag
+_BAD_Z = 1e3        # z-score assigned to a missing or non-numeric goal
+_SAME_Z = 10.0      # z-score when a constant training goal is exceeded
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _read(path):
+    with open(path, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+    return header, raw
+
+
+def _schema(header):
+    inputs, goals = [], []
+    for j, name in enumerate(header):
+        if name.endswith("+") or name.endswith("-"):
+            goals.append((name, j))
+        elif name.endswith("X"):
+            continue
+        else:
+            inputs.append((name, j))
+    return inputs, goals
+
+
+def _goal_scale(vals):
+    """Median and robust scale (MAD, else std, else 0) of finite training goal values."""
+    med = float(np.median(vals))
+    mad = float(np.median(np.abs(vals - med))) * 1.4826
+    if mad > _EPS:
+        return med, mad
+    sd = float(vals.std())
+    return med, (sd if sd > _EPS else 0.0)
+
+
+def _goal_z(v, med, s):
+    if not math.isfinite(v):
+        return _BAD_Z
+    if s > 0:
+        return min(abs(v - med) / s, _CAP)
+    return 0.0 if abs(v - med) <= 1e-12 * max(1.0, abs(med)) else _SAME_Z
+
+
+def odd(train_csv, rows) -> list[float]:
+    """One suspicion score per row in `rows` (goals included); higher is odder."""
+    rows = list(rows)
+    if not rows:
+        return []
+
+    header, raw = _read(train_csv)
+    n = len(raw)
+    if n == 0:
+        # No reference data: nothing can be judged unlike it.
+        return [0.0] * len(rows)
+
+    inputs, goals = _schema(header)
+    m = len(rows)
+
+    # Input encoding: numeric if every training cell is a finite float,
+    # otherwise categorical with codes learned from training.
+    num_cols = []   # (name, mu, sd, train_z)
+    cat_cols = []   # (name, codes, train_codes)
+    for name, j in inputs:
+        cells = [r[j] if j < len(r) else "" for r in raw]
+        try:
+            vals = np.array([float(v) for v in cells], dtype=float)
+            if not np.all(np.isfinite(vals)):
+                raise ValueError
+        except ValueError:
+            codes = {}
+            tc = np.array([codes.setdefault(v, len(codes)) for v in cells], dtype=float)
+            cat_cols.append((name, codes, tc))
+            continue
+        mu = float(vals.mean())
+        sd = float(vals.std())
+        sd = sd if sd > _EPS else 1.0
+        num_cols.append((name, mu, sd, (vals - mu) / sd))
+
+    # Distances from each query row to each training row (squared, summed over flags).
+    D2q = np.zeros((m, n))
+    for name, mu, sd, tz in num_cols:
+        v = np.array([_num(row.get(name)) for row in rows], dtype=float)
+        miss = ~np.isfinite(v)
+        zq = np.where(miss, 0.0, (np.where(miss, mu, v) - mu) / sd)
+        D2q += (zq[:, None] - tz[None, :]) ** 2
+        D2q[miss, :] += _MISSING_D2
+    for name, codes, tc in cat_cols:
+        qc = np.array(
+            [codes.get("" if row.get(name) is None else str(row.get(name)), -1.0)
+             for row in rows],
+            dtype=float,
+        )
+        D2q += (qc[:, None] != tc[None, :]).astype(float)
+
+    d_query = np.sqrt(D2q.min(axis=1)) if (num_cols or cat_cols) else np.zeros(m)
+
+    # Reference scale: 95th percentile of each training row's nearest-other-row distance.
+    if n >= 2 and (num_cols or cat_cols):
+        D2t = np.zeros((n, n))
+        for _, _, _, tz in num_cols:
+            D2t += (tz[:, None] - tz[None, :]) ** 2
+        for _, _, tc in cat_cols:
+            D2t += (tc[:, None] != tc[None, :]).astype(float)
+        np.fill_diagonal(D2t, np.inf)
+        loo = np.sqrt(D2t.min(axis=1))
+        scale = float(np.quantile(loo, 0.95))
+    else:
+        scale = 1.0
+    scale = max(scale, _EPS)
+
+    novelty = np.where(d_query <= _EPS, 0.0, np.minimum(d_query / scale, _CAP))
+
+    # Goal outlierness: worst robust z over all goals.
+    goal_z = np.zeros(m)
+    for name, j in goals:
+        train_vals = np.array(
+            [_num(r[j]) if j < len(r) else math.nan for r in raw], dtype=float
+        )
+        train_vals = train_vals[np.isfinite(train_vals)]
+        if train_vals.size == 0:
+            continue
+        med, s = _goal_scale(train_vals)
+        for i, row in enumerate(rows):
+            z = _goal_z(_num(row.get(name)), med, s)
+            if z > goal_z[i]:
+                goal_z[i] = z
+
+    score = novelty + goal_z / 3.0
+    score = np.where(np.isfinite(score), score, _CAP)
+    return [float(s) for s in score]
+```
+
+### step10.py
+```python
+"""step10.py: race our tuner and guesser against standard rivals on test_csv.
+
+Every score is lower-is-better. Each goal is sign-adjusted so smaller is better,
+then min-max scaled over the test rows, so a row's tuner score is the sum of its
+scaled goals (0 is best on every goal).
+
+Keys returned:
+- "ours": step7.choose with the test rows as the blind pool and budget
+  min(30, number of test rows). Score is the scaled goal sum of the chosen row.
+- "random_search": the best row among a seeded random sample of the same size.
+- "forest_tuner": a greedy scikit-learn random forest tuner with the same
+  budget. The Python standard library has no tuner, so this is the closest
+  off-the-shelf rival.
+- "guesser": step2.guess point estimates. Score is the mean absolute error per
+  goal, divided by the training standard deviation of that goal, then averaged.
+- "forest_regressor": an off-the-shelf scikit-learn random forest trained on
+  the same training rows, scored the same way as "guesser".
+"""
+
+import csv
+import math
+import os
+import tempfile
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+import step1
+import step2
+import step7
+
+
+_BUDGET = 30
+_SEED = 0
+_FOREST_TREES = 100
+_FOREST_START = 10
+_KEYS = ["ours", "random_search", "forest_tuner", "guesser", "forest_regressor"]
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _read(path):
+    with open(path, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        raw = [r for r in reader if any(c.strip() for c in r)]
+    return header, raw
+
+
+def _pad(r, k):
+    r = list(r)
+    return (r + [""] * (k - len(r)))[:k]
+
+
+def _write(path, header, rows):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        w.writerows(rows)
+
+
+def _scaled_mae(pred, actual, sd):
+    return float(np.mean(np.abs(pred - actual) / sd))
+
+
+def _forest_search(X, S, budget):
+    """Greedy tuner: random start, then repeatedly measure the forest's predicted best unmeasured row."""
+    n = X.shape[0]
+    rs = np.random.default_rng(_SEED)
+    start = min(_FOREST_START, budget)
+    measured = [int(i) for i in rs.choice(n, size=start, replace=False)]
+    unseen = set(range(n)) - set(measured)
+    while len(measured) < budget and unseen:
+        idx = np.array(sorted(set(measured)), dtype=int)
+        rf = RandomForestRegressor(
+            n_estimators=_FOREST_TREES, random_state=_SEED, n_jobs=1
+        )
+        rf.fit(X[idx], S[idx])
+        cand = np.array(sorted(unseen), dtype=int)
+        pred = rf.predict(X[cand])
+        nxt = int(cand[int(np.argmin(pred))])
+        measured.append(nxt)
+        unseen.discard(nxt)
+    return float(S[np.array(measured, dtype=int)].min())
+
+
+def race(train_csv, test_csv) -> dict[str, float]:
+    """Score our tuner and guesser against standard rivals on test_csv (lower is better)."""
+    header, train_raw = _read(train_csv)
+    _, test_raw = _read(test_csv)
+    k = len(header)
+    train_raw = [_pad(r, k) for r in train_raw]
+    test_raw = [_pad(r, k) for r in test_raw]
+    n_test = len(test_raw)
+
+    goal_cols = [j for j, h in enumerate(header) if h.endswith("+") or h.endswith("-")]
+    input_cols = [
+        j for j, h in enumerate(header)
+        if not (h.endswith("+") or h.endswith("-") or h.endswith("X"))
+    ]
+    input_names = [header[j] for j in input_cols]
+
+    if n_test == 0 or not train_raw or not goal_cols:
+        return {key: math.nan for key in _KEYS}
+
+    goal_set = set(goal_cols)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # One combined file so training and test rows share the same input encoding.
+        combined = os.path.join(tmp, "combined.csv")
+        _write(combined, header, train_raw + test_raw)
+        _, X_all, gnames, G_all, _ = step1._load(combined)
+        n_tr = len(train_raw)
+        X_tr, X_te = X_all[:n_tr], X_all[n_tr:]
+        G_tr, G_te = G_all[:n_tr], G_all[n_tr:]
+        if X_te.shape[1] == 0:
+            X_tr = np.zeros((n_tr, 1))
+            X_te = np.zeros((n_test, 1))
+
+        # Scaled goal sum for each test row (lower is better).
+        lo = G_te.min(axis=0)
+        hi = G_te.max(axis=0)
+        rng = np.where(hi - lo > 0, hi - lo, 1.0)
+        S = ((G_te - lo) / rng).sum(axis=1)
+
+        budget = min(_BUDGET, n_test)
+
+        # Ours: step7 tuner on a blind copy of the test file.
+        blind = os.path.join(tmp, "blind.csv")
+        blind_rows = [
+            ["?" if j in goal_set else c for j, c in enumerate(r)] for r in test_raw
+        ]
+        _write(blind, header, blind_rows)
+
+        def label(i):
+            return {header[j]: _num(test_raw[i][j]) for j in goal_cols}
+
+        pick = step7.choose(blind, label, budget=budget)
+        ours = float(S[pick])
+
+        # Random search with the same budget.
+        rs = np.random.default_rng(_SEED)
+        picks = rs.choice(n_test, size=budget, replace=False)
+        random_score = float(S[picks].min())
+
+        # Off-the-shelf greedy forest tuner with the same budget.
+        forest_score = _forest_search(X_te, S, budget)
+
+        # Prediction race: error scale from training goal spread.
+        sd = G_tr.std(axis=0)
+        sd = np.where(sd > 0, sd, 1.0)
+
+        # Off-the-shelf regressor on the same training rows.
+        rf = RandomForestRegressor(
+            n_estimators=_FOREST_TREES, random_state=_SEED, n_jobs=1
+        )
+        rf.fit(X_tr, G_tr)
+        pred_rf = np.asarray(rf.predict(X_te), dtype=float).reshape(n_test, -1)
+        regressor_err = _scaled_mae(pred_rf, G_te, sd)
+
+        # Our guesser (step2), goals sign-adjusted to match G_te.
+        sign = np.array([-1.0 if g.endswith("+") else 1.0 for g in gnames])
+        Pg = np.zeros((n_test, len(gnames)), dtype=float)
+        for i, r in enumerate(test_raw):
+            row = {name: r[j] for name, j in zip(input_names, input_cols)}
+            est = step2.guess(train_csv, row)
+            for c, g in enumerate(gnames):
+                Pg[i, c] = sign[c] * est[g][0]
+        guesser_err = _scaled_mae(Pg, G_te, sd)
+
+    return {
+        "ours": ours,
+        "random_search": random_score,
+        "forest_tuner": forest_score,
+        "guesser": guesser_err,
+        "forest_regressor": regressor_err,
+    }
+```
+
+### step11.py
+```python
+"""step11.py: player families and the strong-and-good-from-the-spot selection at scale.
+
+families() reuses step1's input loading and k-means search, but scores
+silhouette on a seeded sample of rows. The full silhouette matrix for ~17,000
+rows would need gigabytes of memory.
+
+best() reuses step1.best(). Its Pareto front covers every goal column, and the
+front is capped at 5% of rows.
+"""
+
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
+
+import step1
+
+
+_SAMPLE = 2000  # rows used to estimate silhouette score
+_SEED = 0
+
+
+def families(train_csv) -> list[int]:
+    """One family (cluster) label per data row of train_csv, in file order.
+
+    Clusters the input (flag) columns with k-means for k in 2..8. The k with
+    the best silhouette score wins. For large files the silhouette is computed
+    on a seeded sample of rows. Falls back to a single family when clustering
+    is not meaningful.
+    """
+    _, X, _, _, n = step1._load(train_csv)
+    if n == 0:
+        return []
+
+    unique_rows = np.unique(X, axis=0)
+    n_unique = unique_rows.shape[0]
+    if n_unique < 2:
+        return [0] * n
+
+    rng = np.random.default_rng(_SEED)
+    if n > _SAMPLE:
+        sample_idx = rng.choice(n, size=_SAMPLE, replace=False)
+    else:
+        sample_idx = None
+
+    best_labels, best_score = None, -np.inf
+    for k in range(2, min(8, n_unique) + 1):
+        km = KMeans(n_clusters=k, n_init=10, random_state=_SEED)
+        labels = km.fit_predict(X)
+        if len(set(labels.tolist())) < 2:
+            continue
+
+        if sample_idx is not None:
+            Xs, ls = X[sample_idx], labels[sample_idx]
+        else:
+            Xs, ls = X, labels
+        if len(set(ls.tolist())) < 2:
+            continue
+
+        score = silhouette_score(Xs, ls)
+        if score > best_score:
+            best_score, best_labels = score, labels
+
+    if best_labels is None:
+        return [0] * n
+    return [int(l) for l in best_labels]
+
+
+def best(train_csv) -> list[int]:
+    """Row indices of the unusually good rows (best on all goals together).
+
+    A row is kept only if it is Pareto-optimal over all goal columns. If the
+    front holds more than 5% of rows, the most balanced members (smallest
+    normalised goal sum) are kept.
+    """
+    rows = step1.best(train_csv)
+    _, _, _, _, n = step1._load(train_csv)
+    cap = int(0.05 * n)
+    return sorted(rows)[:cap] if cap > 0 else []
+```
+
+### step12.py
+```python
+"""step12.py: guess each goal for a build before benchmarking it.
+
+Penalties and strength (and every other goal) are estimated by the step2
+forest models. The point estimate is the forest prediction. The low..high
+range is the 5th to 95th percentile of out-of-bag residuals, so a wide range
+means the forest has been less accurate on similar rows, and a narrow range
+means it has been more accurate.
+"""
+
+import math
+
+import step2
+
+
+def guess(train_csv, row) -> dict[str, tuple[float, float, float]]:
+    """Return {goal: (estimate, low, high)} for every goal of the training file.
+
+    `row` is a dict of input column values with the goal columns removed.
+    low..high is the range the true value is expected to fall in. Extra keys
+    in `row` that are not input columns are ignored.
+    """
+    inputs_only = {k: v for k, v in dict(row).items() if not (
+        k.endswith("+") or k.endswith("-")
+    )}
+    estimates = step2.guess(train_csv, inputs_only)
+
+    result = {}
+    for goal, (est, lo, hi) in estimates.items():
+        e = float(est)
+        low = float(lo)
+        high = float(hi)
+        if not math.isfinite(e):
+            e = 0.0
+        if not math.isfinite(low):
+            low = e
+        if not math.isfinite(high):
+            high = e
+        low, high = min(low, e), max(high, e)
+        result[goal] = (e, low, high)
+    return result
+```
+
+### step13.py
+```python
+"""step13.py: certify whether two groups of measurements differ.
+
+Client questions this serves:
+- Is the shortlist really better than the league average, or is that luck?
+- Are strikers better penalty takers than midfielders, or does it just look that way?
+
+The check is the same one used for run times in step3: a seeded permutation
+test on the Mann-Whitney U statistic, with Cliff's delta as the practical-size
+check. A gap is reported as real only when it is both statistically
+significant and non-negligible.
+"""
+
+import step3
+
+
+def same(xs, ys) -> bool:
+    """True if xs and ys are NOT really different (the gap is noise).
+
+    xs, ys: lists of numbers (e.g. run times, or goal values for two groups of
+    players). Non-finite values are ignored. Returns False only when the
+    difference is both statistically significant (permutation test,
+    alpha = 0.05) and non-negligible (|Cliff's delta| >= 0.147). Empty inputs
+    cannot show a difference, so they return True.
+    """
+    return step3.same(xs, ys)
+```
+
+### step14.py
+```python
+"""step14.py: flow monitoring for the scouting client.
+
+stream(): keep a scouting report only if no training build or earlier-streamed
+report dominates it on the goals, so the kept rows are the ones worth following up.
+
+drift(): warn at the first block of recent reports whose inputs or goals no
+longer match the training file.
+
+Both use the step4 logic, which only looks at train_csv and the rows already seen.
+"""
+
+import step4
+
+
+def stream(train_csv, rows) -> list[bool]:
+    """Return one keep (True) or drop (False) decision per row, in order.
+
+    Each decision uses only train_csv and the rows before it in `rows`.
+    A row is kept if no earlier-known build dominates it on every goal.
+    Rows with a missing or non-numeric goal value are dropped.
+    """
+    return step4.stream(train_csv, list(rows))
+
+
+def drift(train_csv, rows) -> int | None:
+    """Return the index into `rows` where new rows first stop matching train_csv, or None.
+
+    The check runs in blocks of recent rows. A block is flagged when most of its
+    rows lie far from every training row, or when its goal values differ
+    significantly from the training goal values.
+    """
+    return step4.drift(train_csv, list(rows))
+```
+
+Step 15: blame.
+The client asks:
+  - "Why are some players weak from the spot? What are they missing?"
+  - "What separates the physically strong players from the rest?"
+
+Write step15.py defining exactly these functions:
+def blame(train_csv) -> list[str]
+    Input column names, most to blame for bad rows (bad on the goals) first.
+
+Reply with the complete step15.py in one ```python block.

@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 11679,
+ "duration_api_ms": 11665,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step15.py: blame analysis for the two scouting questions.\n\nThe client asks which inputs go with weak penalties (\"weak from the spot\")\nand which inputs go with physical strength. Each goal is therefore scored\non its own: a row is bad on a goal when it sits in the worst quartile of\nthat goal (after sign-adjusting so that smaller is worse). For each input\ncolumn, the blame on one goal is the expected absolute shift in the bad-row\nrate across that column's values, as in step5. A column's total blame is\nthe sum of its shifts over all goals, so a column that explains weak\npenalties or weak strength (or both) ranks high. Ties keep file order.\n\"\"\"\n\nimport numpy as np\n\nimport step1\n\n\n_BAD_QUANTILE = 0.75  # rows at or above this badness on a goal count as \"bad\"\n\n\ndef _shift(col, bad, p_bad):\n    \"\"\"Expected absolute shift in the bad-row rate across the values of one column.\"\"\"\n    s = 0.0\n    for v in np.unique(col):\n        m = col == v\n        s += float(m.mean()) * abs(float(bad[m].mean()) - p_bad)\n    return s\n\n\ndef blame(train_csv) -> list[str]:\n    \"\"\"Input column names, most to blame for bad rows (bad on the goals) first.\n\n    Blame is accumulated over goals. For each goal, rows are min-max scaled\n    so that 1 is the worst observed value (goals are already sign-adjusted so\n    smaller is better). The top quartile on that goal is \"bad\", and each input\n    column gains the expected absolute shift in the bad-row rate across its\n    values. Goals with no spread contribute nothing. Columns with larger\n    total shifts come first. Ties keep file order.\n    \"\"\"\n    names, X, _, G, n = step1._load(train_csv)\n    k = len(names)\n    if n == 0 or k == 0:\n        return list(names)\n    if G.shape[1] == 0:\n        # No goals means no notion of bad rows: nothing to blame.\n        return list(names)\n\n    total = np.zeros(k, dtype=float)\n    for g in range(G.shape[1]):\n        col_g = G[:, g]\n        lo = float(col_g.min())\n        hi = float(col_g.max())\n        if hi - lo <= 0:\n            continue  # constant goal: no bad rows on this goal\n        badness = (col_g - lo) / (hi - lo)\n        cut = float(np.quantile(badness, _BAD_QUANTILE))\n        bad = badness >= cut\n        if not bad.any() or bad.all():\n            continue\n        p_bad = float(bad.mean())\n        for c in range(k):\n            total[c] += _shift(X[:, c], bad, p_bad)\n\n    order = sorted(range(k), key=lambda c: (-total[c], c))\n    return [names[c] for c in order]\n```",
+ "stop_reason": "end_turn",
+ "session_id": "85b29dbe-b98e-4d30-b3ba-e78c4ef2a4e7",
+ "total_cost_usd": 0.00429115,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 23430,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 2724,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 23430,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 2724,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 23430,
+   "webSearchRequests": 0,
+   "costUSD": 0.00429115,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "35772e54-5aa4-4d83-a238-bc6a898c1201"
+}
