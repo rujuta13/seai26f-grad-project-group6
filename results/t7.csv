@@ -1,0 +1,11 @@
+domain,treatment,repeat,step,skill,new_loc,ran_ok,score,baseline,better,seconds,cost_usd,input_tokens,output_tokens,session_id,model,harness_sha,when,extra
+ssw,7,1,1,remember,85,True,0.3114655417195374,0.5093101549557443,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:28,"{""families"": 44, ""within_family_spread"": 0.8809097925678321}"
+ssw,7,1,2,guess,41,True,0.12114061357570516,0.13990870355979101,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:29,"{""coverage"": 0.705}"
+ssw,7,1,3,certify,25,True,0.025,0.5,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:29,{}
+ssw,7,1,4,flow,31,True,0.39152475201309767,0.5180104349067333,lower,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:30,"{""kept"": 58, ""drift_at"": 110, ""drift_hit"": true, ""false_alarm"": false}"
+ssw,7,1,5,blame,23,True,0.09736627362322382,0.03650847748636027,higher,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:31,"{""named"": [""called_value_propagation"", ""ipsccp"", ""adce""]}"
+ssw,7,1,6,justify,38,True,,,,0.4,,,,,by hand,f7e8e19,2026-11-30 17:35:32,"{""columns_mentioned"": 6, ""explain_words"": 71, ""why_words"": 23}"
+ssw,7,1,7,choose,50,True,0.2870894230108779,0.3217264850944587,lower,0.6,,,,,by hand,f7e8e19,2026-11-30 17:35:32,"{""best_possible"": 0.2196740184815397}"
+ssw,7,1,8,fix,28,True,0.34242482861855483,0.7453206197078435,lower,1.0,,,,,by hand,f7e8e19,2026-11-30 17:35:34,"{""mean_changes"": 4.7, ""frozen_respected"": true, ""estimated"": 0, ""after_v1"": 0.34242482861855483, ""before_v1"": 0.7453206197078435}"
+ssw,7,1,9,spot,19,True,0.4,0.05,higher,0.5,,,,,by hand,f7e8e19,2026-11-30 17:35:35,{}
+ssw,7,1,10,race,41,True,,,,2.2,,,,,by hand,f7e8e19,2026-11-30 17:35:37,"{""ours"": 0.14425323768630652, ""mean"": 0.16546650324649192, ""forest"": 0.07228315984723344}"
