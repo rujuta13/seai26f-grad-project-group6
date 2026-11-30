@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 29853,
+ "duration_api_ms": 29827,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step10.py: race our tuner and guesser against standard rivals on test_csv.\n\nTuner race: each method may benchmark the same number of test builds (blind\npool, goals revealed only when measured). Our method is step7.choose. The\nrivals are uniform random search and a scikit-learn random-forest surrogate\ntuner that fits the measured builds and benchmarks the build it predicts\nbest. Every tuner is scored by the mean min-max-normalised goal value of the\nbuild it returns, measured on the full test set (higher is better).\n\nGuesser race: our step2 neighbour estimate against an off-the-shelf\nrandom-forest regressor, both predicting every goal of each test row from its\nflags. Scored as the negative mean absolute error, scaled by each goal's test\nrange (higher is better).\n\"\"\"\nimport csv\nimport os\nimport tempfile\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\nimport step2\nimport step7\nfrom step1 import _load, _input_matrix, _goal_matrix\n\n_BUDGET = 30          # benchmarks each tuner may spend on the test pool\n_SEED = 0\n_FOREST_TREES = 200\n\n\ndef _normalised_score(G):\n    \"\"\"Mean min-max-normalised goal value per row (larger is better).\"\"\"\n    mn = G.min(axis=0)\n    mx = G.max(axis=0)\n    span = np.where(mx > mn, mx - mn, 1.0)\n    return ((G - mn) / span).mean(axis=1)\n\n\ndef _write_blind(test_csv, directory):\n    \"\"\"Copy test_csv with every goal cell replaced by '?'. Returns the new path.\"\"\"\n    with open(test_csv, newline=\"\") as f:\n        reader = csv.DictReader(f)\n        cols = reader.fieldnames or []\n        rows = list(reader)\n    goal_cols = [c for c in cols if c.endswith(\"+\") or c.endswith(\"-\")]\n    path = os.path.join(directory, \"blind.csv\")\n    with open(path, \"w\", newline=\"\") as f:\n        writer = csv.DictWriter(f, fieldnames=cols)\n        writer.writeheader()\n        for r in rows:\n            out = dict(r)\n            for c in goal_cols:\n                out[c] = \"?\"\n            writer.writerow(out)\n    return path\n\n\ndef _random_pick(G, budget, rng):\n    n = G.shape[0]\n    idx = rng.choice(n, size=budget, replace=False)\n    s = _normalised_score(G[idx])\n    return int(idx[int(np.argmax(s))])\n\n\ndef _forest_pick(X, G, budget, rng):\n    \"\"\"Off-the-shelf surrogate tuner: random-forest prediction picks each next build.\"\"\"\n    n = X.shape[0]\n    init = min(budget, max(2, budget // 3))\n    measured = [int(i) for i in rng.choice(n, size=init, replace=False)]\n    measured_set = set(measured)\n    while len(measured) < budget:\n        s = _normalised_score(G[measured])\n        model = RandomForestRegressor(n_estimators=_FOREST_TREES, random_state=_SEED)\n        model.fit(X[measured], s)\n        unmeasured = np.array([i for i in range(n) if i not in measured_set])\n        pred = model.predict(X[unmeasured])\n        nxt = int(unmeasured[int(np.argmax(pred))])\n        measured.append(nxt)\n        measured_set.add(nxt)\n    s = _normalised_score(G[measured])\n    return measured[int(np.argmax(s))]\n\n\ndef _race_tuners(test_csv):\n    test_rows, input_cols, max_cols, min_cols = _load(test_csv)\n    n = len(test_rows)\n    G = _goal_matrix(test_rows, max_cols, min_cols)\n    X = _input_matrix(test_rows, input_cols)\n    if X.shape[1] == 0:\n        X = np.zeros((n, 1), dtype=float)\n    goals = list(max_cols) + list(min_cols)\n    budget = min(_BUDGET, n)\n    rng = np.random.default_rng(_SEED)\n\n    def label(i):\n        return {c: float(test_rows[i][c]) for c in goals}\n\n    final = _normalised_score(G)\n    results = {}\n\n    with tempfile.TemporaryDirectory() as tmp:\n        blind = _write_blind(test_csv, tmp)\n        pick_ours = step7.choose(blind, label, budget=budget)\n    results[\"ours\"] = float(final[pick_ours])\n\n    results[\"random_search\"] = float(final[_random_pick(G, budget, rng)])\n    results[\"forest_tuner\"] = float(final[_forest_pick(X, G, budget, rng)])\n    return results\n\n\ndef _race_guessers(train_csv, test_csv):\n    test_rows, test_inputs, test_max, test_min = _load(test_csv)\n    train_rows, train_inputs, train_max, train_min = _load(train_csv)\n    goals = list(test_max) + list(test_min)\n\n    Yte = np.array([[float(r[g]) for g in goals] for r in test_rows], dtype=float)\n    span = Yte.max(axis=0) - Yte.min(axis=0)\n    span = np.where(span > 0, span, 1.0)\n\n    # Our guesser: step2 neighbour estimate for each test row's flags.\n    P_ours = np.array(\n        [[step2.guess(train_csv, r)[g][0] for g in goals] for r in test_rows],\n        dtype=float,\n    )\n\n    # Off-the-shelf rival: random forest regressor on the same flags.\n    Xtr = _input_matrix(train_rows, train_inputs)\n    Ytr = np.array([[float(r[g]) for g in goals] for r in train_rows], dtype=float)\n    Xte = _input_matrix(test_rows, train_inputs)\n    if Xtr.shape[1] == 0:\n        Xtr = np.zeros((len(train_rows), 1), dtype=float)\n        Xte = np.zeros((len(test_rows), 1), dtype=float)\n    forest = RandomForestRegressor(n_estimators=_FOREST_TREES, random_state=_SEED)\n    forest.fit(Xtr, Ytr)\n    P_forest = forest.predict(Xte)\n\n    def score(P):\n        err = np.abs(P - Yte) / span\n        return -float(err.mean())\n\n    return {\n        \"guesser_ours\": score(P_ours),\n        \"guesser_forest\": score(P_forest),\n    }\n\n\ndef race(train_csv, test_csv) -> dict[str, float]:\n    \"\"\"Score our tuner and guesser against standard rivals on test_csv.\n\n    Returns {method: score}, higher is better. Tuner keys: \"ours\",\n    \"random_search\", \"forest_tuner\" (mean normalised goal value of the build\n    each returns). Guesser keys: \"guesser_ours\", \"guesser_forest\" (negative\n    mean range-scaled absolute error of predicted goals).\n    \"\"\"\n    results = _race_tuners(test_csv)\n    results.update(_race_guessers(train_csv, test_csv))\n    return results\n```",
+ "stop_reason": "end_turn",
+ "session_id": "bd27dd86-6f8e-4fe9-8816-084b20484fa5",
+ "total_cost_usd": 0.005174649999999999,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 12818,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 7144,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 12818,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 7144,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 12818,
+   "webSearchRequests": 0,
+   "costUSD": 0.005174649999999999,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "d0939800-d3ba-4ef1-a1b5-68a13492e412"
+}
