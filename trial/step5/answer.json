@@ -1,0 +1,46 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "duration_ms": 11068,
+ "duration_api_ms": 11055,
+ "num_turns": 1,
+ "result": "```python\n\"\"\"step5.py: blame analysis. Which input columns go with the bad rows?\"\"\"\n\nimport numpy as np\n\nimport step1\n\n\n_BAD_QUANTILE = 0.75  # rows at or above this overall badness count as \"bad\"\n\n\ndef blame(train_csv) -> list[str]:\n    \"\"\"Input column names, most to blame for bad rows (bad on the goals) first.\n\n    Each goal is min-max scaled so that 1 is the worst observed value\n    (goals are already sign-adjusted so smaller is better). A row's badness\n    is the sum of its scaled goals. The top quartile of rows by badness is\n    \"bad\". For each input column, blame is the expected absolute shift in the\n    bad-row rate across that column's values:\n\n        sum over values v of P(v) * |P(bad | v) - P(bad)|\n\n    Columns with larger shifts come first. Ties keep file order.\n    \"\"\"\n    names, X, _, G, n = step1._load(train_csv)\n    k = len(names)\n    if n == 0 or k == 0:\n        return list(names)\n    if G.shape[1] == 0:\n        # No goals means no notion of bad rows: nothing to blame.\n        return list(names)\n\n    lo = G.min(axis=0)\n    hi = G.max(axis=0)\n    rng = np.where(hi - lo > 0, hi - lo, 1.0)\n    badness = ((G - lo) / rng).sum(axis=1)\n\n    cut = np.quantile(badness, _BAD_QUANTILE)\n    bad = badness >= cut\n    if not bad.any() or bad.all():\n        return list(names)\n\n    p_bad = float(bad.mean())\n    scores = []\n    for c in range(k):\n        col = X[:, c]\n        s = 0.0\n        for v in np.unique(col):\n            m = col == v\n            s += float(m.mean()) * abs(float(bad[m].mean()) - p_bad)\n        scores.append(s)\n\n    order = sorted(range(k), key=lambda c: (-scores[c], c))\n    return [names[c] for c in order]\n```",
+ "stop_reason": "end_turn",
+ "session_id": "0c87f0e5-968c-463f-8f01-21cabf2656bf",
+ "total_cost_usd": 0.00214415,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 7802,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 2337,
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 7802,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "",
+  "iterations": [],
+  "speed": "standard"
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 4,
+   "outputTokens": 2337,
+   "cacheReadInputTokens": 0,
+   "cacheCreationInputTokens": 7802,
+   "webSearchRequests": 0,
+   "costUSD": 0.00214415,
+   "contextWindow": 200000,
+   "maxOutputTokens": 32000
+  }
+ },
+ "permission_denials": [],
+ "terminal_reason": "completed",
+ "fast_mode_state": "off",
+ "uuid": "a7aa22c1-827a-4ad0-bdac-cfb83b5839f7"
+}
