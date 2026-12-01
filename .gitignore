@@ -12,3 +12,6 @@ results/
 
 # LLM trial worktrees (each is its own branch runs/tT-rR)
 .runs/
+
+# slide decks and their figures stay local (not in the repo)
+slides/

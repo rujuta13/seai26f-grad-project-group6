@@ -74,3 +74,25 @@ how to test this, and we chose the method after seeing results. We compare two p
 score, it beat the step's baseline. A reuse treatment counts as worse only if `same`
 certifies a lower rate. We first tried per-trial rates, but with 3–5 heavily tied values
 a single failure in 50 steps pushed Cliff's delta past 0.197, so we dropped that version.
+
+**2026-11-28: the `fix` scorer is replaced, after seeing results.** The first scorer judged a
+repaired row by the goals of the single row in the full file with the fewest mismatched
+cells. On players (55 inputs) and marketing, whose inputs are mostly continuous, that row
+is almost always the original bad row: 35 of the 41 scored repairs there scored exactly
+their baseline (0.86), so the score could barely move. Some sklearn trials also returned
+changed values as text (`"0"`), which matched no row, so their recorded scores were
+arbitrary (T3 r3 and T4 r1 on the compiler domain; T3 r3 also on players and marketing). The new scorer (`harness/contracts.py`, `score_fix`): (1) reads values the way
+the harness reads a csv cell, so `"0"` is 0.0; (2) if the repaired inputs match a measured
+row, uses that row's goals, as before; (3) otherwise estimates the goals as the mean of the
+5 nearest rows of the full file in range-normalised input space, leaving the original row
+out, and estimates the unrepaired row the same way for the baseline, so a do-nothing repair
+gains nothing. Every compiler-domain row has an exact match (the file holds all 2^16 flag
+settings), so step (3) only matters for players and marketing. All 78 `fix` steps were
+re-scored from their saved code (`harness/rescore_fix.py` → `results/fix_rescore.csv`; no
+LLM calls); `results/results.csv` is unchanged. The old method, recomputed beside the new
+one, reproduces every recorded score (64 of 64; the other 14 steps have no recorded score
+because they crashed or timed out). Steps that crashed or timed out originally still do.
+Effect: players and marketing medians now range 0.74–0.86 against baselines of 0.77–0.80
+(most repairs help little; T4 on marketing is worse than no repair); the two compiler
+trials move from 0.33/0.34 to 0.26/0.26. Conditions 1 and 2 are unchanged (0/9 and 10/12
+cells). On external quality all six treatments still tie overall.
